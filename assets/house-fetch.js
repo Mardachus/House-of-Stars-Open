@@ -142,7 +142,7 @@ export function createLibrary(reader,snapshots,vault,days,extra={}){
     }
     return index.get(key);
   }
-  return async function fetchPage(request,active=()=>true){
+  async function fetchPage(request,active=()=>true){
     const item=parseLookup(JSON.stringify(request));
     if(!item||!active())throw Error('Invalid lookup');
     const {tool,query,ref,page,part}=item;
@@ -255,5 +255,8 @@ export function createLibrary(reader,snapshots,vault,days,extra={}){
     }
     const text=(q?parts.filter(line=>normal(line).includes(q)):parts).join('');
     return {title:tool+' '+ref+(q?' · matching lines/messages':''),path,text:text||'No matching text.',page};
-  };
+  }
+  // Write actions name a mail or Drive file by the same refs, so the House can look one up.
+  fetchPage.entry=ref=>{const e=refs.get(ref);return e&&(ref[0]==='M'||ref[0]==='G')?e:null;};
+  return fetchPage;
 }

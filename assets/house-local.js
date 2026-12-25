@@ -66,7 +66,7 @@ export function localRoom(room,{indexed=globalThis.indexedDB}={}){
   // Backup: encrypted rows plus this room's browser keys. Still needs the House key to read.
   // Saved provider keys stay out of backups, even though they are encrypted.
   const prefixes=['house.'+room+'.','house.days.v1.'+room+'.','house.pictures.v1.'+room+'.','house.journal.v1.'+room,'house.free-log.v1.'+room,'house.amoeba.v1.'+room,'house.voices.v1.'+room];
-  const settings=['house.free-time.v1','house.web.v1','house-models.favourites.v1'];
+  const settings=['house.free-time.v1','house.web.v1','house.google-acts.v1','house-models.favourites.v1'];
   const keySlot=/\.(routerFree|routerSonnet|venice|local)\.v1$/;
   const mine=k=>typeof k==='string'&&(settings.includes(k)||prefixes.some(p=>k.startsWith(p)))&&!keySlot.test(k)&&!k.includes('.pending.');
   async function exportAll(storage=localStorage){

@@ -8,6 +8,7 @@ import {createLibrary,parseLookup,findLookup,instructionsFor,receipt} from './ho
 import {checkSecrets,protectedCopy,exitPayload} from './house-exit.js';
 import {journalStore,journalPrompt,parseJournal,wakeLoad} from './house-journal.js';
 import {googleClient,authUrl,waitForReturn,validClientId} from './house-google.js';
+import {findAction,prepare,mayAuto,perform,actReceipt,actInstructions,readActSettings,saveActSettings,actLabels,actTools} from './house-acts.js';
 import {buildIndex,indexStore} from './house-recall.js';
 import {conversationText} from './house-history.js';
 import {pictureStore,pictureRoles,shrinkImage,prepareAttachment,attachParts,describeFiles,dataUrlToBlob,attachmentLimits} from './house-media.js';
@@ -191,7 +192,9 @@ export function buildPayload(state,first=false,keys=[],skipped=[],included=new S
   const s=protectedCopy(selected,first,keys,skipped,included,flagged);
   let system = intro+' You may optionally end your reply with a separate line [[mood:1,2]] using one or two numbers for your own current status. Never infer '+PERSON+'’s mood. '+moods.map((x,i)=>(i+1)+' '+x).join(', ');
   if(state.amoeba)system+='\n'+amoebaInstructions+'\n'+feelInstructions+' Your amoeba already knows a look for '+FEELINGS.length+' words, such as cozy, tender, focused, walled off, continuity glow, between messages, being read, pattern-click and model-swap vertigo. Any word works, and your own looks always win.\n'+newFeelingInstructions;
-  if(state.fetchEnabled)system+='\n'+instructionsFor({google:Boolean(state.googleOn),web:state.webOn?webInstructions(state.webSource):''})+(state.googleOn?
+  const writes=state.googleOn&&(state.googleWrite?.mail||state.googleWrite?.drive);
+  if(state.fetchEnabled&&writes)system+='\n'+instructionsFor({google:true,web:state.webOn?webInstructions(state.webSource):''}).replace('connected read-only','connected').replace('You cannot send, draft, move or delete anything in Google.','You cannot delete, trash or move anything in Google.')+'\n'+actInstructions(state.googleWrite)+(state.googleWrite.mail&&state.googleWrite.drive?'':'\nFor what is not allowed in this sign-in, you may ASK the visitor for a manual action with {"ask":"gmail_draft","reason":"why","body":"text"}.');
+  else if(state.fetchEnabled)system+='\n'+instructionsFor({google:Boolean(state.googleOn),web:state.webOn?webInstructions(state.webSource):''})+(state.googleOn?
     '\nTo draft, send or write in Google, you may ASK the visitor for a manual action. Reply solely with {"ask":"gmail_draft","reason":"why","body":"text"}. Options: gmail_draft, gmail_send, drive_write. No credentials or email addresses. Never assume approval, delivery or completion.':
     '\nFor Google only, you may ASK the visitor for a manual action. Reply solely with {"ask":"gmail_read","reason":"why"}. Options: gmail_read, drive_read, gmail_draft, gmail_send, drive_write. For drafts, sends and writes include a "body" string to review. No credentials or email addresses. No direct access. Never assume approval, delivery or completion.');
   if(s.wake)system+='\n'+s.wake;
@@ -256,6 +259,53 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
   let journals=null,journalList=[],journalReport='',recallIndex=null,recallStore=null,recallReport='',building=false;
   const google=googleClient();let googleReport='';
   const clientSlot='house.'+ROOM+'.google-client.v1',autoJournalSlot='house.'+ROOM+'.journal-auto.v1';
+  // Writing in Google: asked for only when you tick it, and each action waits on your approval
+  // unless you chose auto-approve for that kind. pendingAct is the one action on screen.
+  const writeSlot='house.'+ROOM+'.google-write.v1';
+  const wantsWrite=()=>{try{return storage?.getItem(writeSlot)==='on';}catch{return false;}};
+  let actSettings=readActSettings(storage),pendingAct=null;
+  async function stageAction(action,{allowAuto=true}={}){
+    const act={action,reply:null,file:null,state:'waiting',note:'',to:null,cc:null};
+    pendingAct=act;
+    const can=google.canWrite();
+    if(!google.connected()||!(action.tool.startsWith('gmail')?can.mail:can.drive)){
+      act.state='failed';act.note=(google.connected()?'Writing in '+(action.tool.startsWith('gmail')?'Gmail':'Drive')+' isn’t allowed in this sign-in':'Google isn’t connected')+'. Nothing was done. Tick Allow writing in House tools → Google and connect again.';
+      act.prepared=prepare(action,{never:actSettings.never});
+      s.toolNotes.push(actReceipt(act.prepared,{error:'writing is not connected'}));
+      return act;
+    }
+    try{
+      if(action.reply){
+        const entry=library?.entry?.(action.reply);
+        if(!entry)throw Error(action.reply+' is not an email from this unlock. '+RES+' needs to search Gmail again for a fresh ref.');
+        act.reply=await google.mailRead(entry.id);
+      }
+      if(action.tool==='drive_edit')act.file=library?.entry?.(action.ref)||null;
+    }catch(e){act.state='failed';act.note=e.message;}
+    act.prepared=prepare(action,{reply:act.reply,file:act.file,never:actSettings.never});
+    if(act.state==='failed'){s.toolNotes.push(actReceipt(act.prepared,{error:act.note}));return act;}
+    if(allowAuto&&mayAuto(act.prepared,actSettings))await approveAction(act,true);
+    return act;
+  }
+  async function approveAction(act,auto=false){
+    if(act!==pendingAct||act.state==='working'||act.state==='done')return;
+    act.prepared=prepare(act.action,{reply:act.reply,file:act.file,never:actSettings.never,to:act.to??undefined,cc:act.cc??undefined});
+    if(act.prepared.problems.length)return;
+    act.state='working';act.note='';
+    try{
+      const done=await perform(act.prepared,{google,file:act.file});
+      act.state='done';act.auto=auto;act.note=(auto?'Auto-approved: ':'')+done[0].toUpperCase()+done.slice(1)+'.';
+      s.toolNotes.push(actReceipt(act.prepared,{done,auto}));
+    }catch(e){
+      act.state='failed';act.note=e.message;
+      s.toolNotes.push(actReceipt(act.prepared,{error:e.message}));
+    }
+  }
+  function declineAction(act){
+    if(act!==pendingAct||act.state!=='waiting')return;
+    act.state='declined';act.note='Declined. Nothing was sent or saved.';
+    s.toolNotes.push(actReceipt(act.prepared,{declined:true}));
+  }
   function refreshWake(){
     s.wake=journalList.length?wakeLoad(journalList,dayKey()):null;
   }
@@ -387,7 +437,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     if(!pending.result){pending.later=true;pending.auto=true;return null;}
     const skipped=[],flagged=[];
     let payload;
-    try{payload=buildPayload({...s,googleOn:google.connected(),...webFlags(),draft:'',lookup:pending.result},false,[key,session?.()],skipped,new Set(),flagged);}catch{return null;}
+    try{payload=buildPayload({...s,googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),draft:'',lookup:pending.result},false,[key,session?.()],skipped,new Set(),flagged);}catch{return null;}
     if(skipped.length||flagged.length)return null;
     pending.later=true;pending.auto=true;
     return payload;
@@ -428,7 +478,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
   const s={shelf:'',writings:[],mood:[],note:'',model:'',limit:512,core:'',sources:[],turns:[],draft:'',files:[],toolNotes:[],wake:null,googleOn:false};
   // Tool results that never reached the resident still get a receipt with their next message.
   const webFlags=()=>({webOn:Boolean(webSettings.on),webSource:webSettings.source});
-  const sendState=()=>({...s,googleOn:google.connected(),...webFlags(),toolNotes:[...s.toolNotes,...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
+  const sendState=()=>({...s,googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),toolNotes:[...s.toolNotes,...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
   let status='',usage='',busy=false;
   let draftOwner=null,draftTask=Promise.resolve();
   function forgetFaces(){
@@ -459,14 +509,14 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     catalog?.abort();s.privateTerms='';vault=null;s.writings=[];s.mood=[];s.note="";current++;controller?.abort();controller=null;key='';models=[];s.core='';s.sources=[];s.turns=[];s.draft='';s.model='';
     status=usage='';fetchHistory=[];busy=false;
     s.toolNotes=[];s.wake=null;s.shelf='';journals=null;journalList=[];journalReport='';recallIndex=null;recallStore=null;recallReport='';building=false;
-    google.clear();googleReport='';s.googleOn=false;
+    google.clear();googleReport='';s.googleOn=false;pendingAct=null;
     freeBook=null;freeLog=[];freeBusy=false;freeNote='';carryNote='';pingDismissed.clear();creditsAt=0;
   }
   function resetWindow(){
     s.extra='';s.files=[];
     s.windowId=null;s.base=null;s.carry=[];s.prior=null;
     s.daily=false;s.anchor='';s.day='';dayReport='';
-    s.turns=[];pending=null;s.sources=[];s.writings=[];s.core='';s.note='';s.mood=[];usage='';status='';
+    s.turns=[];pending=null;pendingAct=null;s.sources=[];s.writings=[];s.core='';s.note='';s.mood=[];usage='';status='';
   }
   async function startDaily(active,choice='last',carry=[]){
     const store=days;
@@ -574,7 +624,8 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     const state=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
     let email='';try{email=days?await days.googleAccount():'';}catch{}
     let url;
-    try{url=authUrl({clientId:id,redirectUri:new URL('house-google.html',location.href).href,state,loginHint:email});}catch(e){return say(e.message);}
+    const write=wantsWrite();
+    try{url=authUrl({clientId:id,redirectUri:new URL('house-google.html',location.href).href,state,loginHint:email,write});}catch(e){return say(e.message);}
     const version=current;
     say('Google sign-in opened. Choose the Google account to read.');
     const waiting=waitForReturn(state);
@@ -583,7 +634,8 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       const value=await waiting;
       if(version!==current)return;
       google.set(value,email);
-      say('Connected read-only until '+new Date(value.expires).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+'.');
+      const can=google.canWrite(),until=new Date(value.expires).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+      say((can.mail||can.drive?'Connected to read'+(can.mail?', draft and send email':'')+(can.drive?', and make or change House-made Drive files':'')+' until ':'Connected read-only until ')+until+'.'+(write&&!(can.mail&&can.drive)?' Google didn’t allow all the writing you ticked, so the rest stays read-only.':''));
     }catch(e){if(version===current)say(e.message);}
     if(version===current&&!busy)open({chatFirst:true});
   }
@@ -957,8 +1009,29 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
 
     // Read-only Google, straight from this browser. Nothing is saved but the client ID.
     const googlePanel=node(houseTools,'details','');
-    node(googlePanel,'summary','Google · '+(google.connected()?'connected read-only':'not connected'));
-    node(googlePanel,'small','With your own Google client ID, '+SHORT+' can search and read Gmail and Drive while this is connected. Read-only: they cannot send, change or delete. Google signs you in and the access lasts about an hour, in this tab only. Lock clears it.');
+    const can=google.canWrite();
+    node(googlePanel,'summary','Google · '+(!google.connected()?'not connected':can.mail||can.drive?'connected · reads'+(can.mail?', drafts and sends':'')+(can.drive?', Drive writing':''):'connected read-only'));
+    node(googlePanel,'small','With your own Google client ID, '+SHORT+' can search and read Gmail and Drive while this is connected. Google signs you in and the access lasts about an hour, in this tab only. Lock clears it.');
+    {
+      const l=node(googlePanel,'label','');const box=node(l,'input','');box.type='checkbox';if(box.style)box.style.width='auto';
+      box.checked=wantsWrite();node(l,'span',' Allow writing: Gmail drafts and sends, and Drive documents the House makes');
+      box.onchange=()=>{try{storage?.setItem(writeSlot,box.checked?'on':'off');}catch{}googleReport=box.checked?'Tap Connect Google again so Google can ask you about writing.':'Writing will be off from the next Connect. Disconnect to stop it now.';open({chatFirst:true});};
+      controls.push(box);
+      node(googlePanel,'small','Nothing can delete or trash anything. In Drive the House can only change documents it made itself. Each draft, send or change shows you its exact words and who it goes to, and waits for Approve, unless you tick it below.');
+      const auto=node(googlePanel,'fieldset','');node(auto,'legend','Approve on their own (all off to start)');
+      for(const t of actTools){
+        const al=node(auto,'label','');const ab=node(al,'input','');ab.type='checkbox';if(ab.style)ab.style.width='auto';
+        ab.checked=actSettings.auto[t];node(al,'span',' '+actLabels[t]);
+        ab.onchange=()=>{if(ab.checked&&t==='gmail_send'&&!confirm('Let '+SHORT+' send email from your account without asking each time? Addresses on your never-send list stay blocked.')){ab.checked=false;return;}
+          actSettings=saveActSettings({...actSettings,auto:{...actSettings.auto,[t]:ab.checked}},storage);};
+        controls.push(ab);
+      }
+      node(auto,'small','Auto-approve still holds back anything with a missing address or a [placeholder] from the privacy scrub, and anything on the never-send list.');
+      const never=field(googlePanel,'Never send to · one address or @domain per line','textarea');
+      never.value=actSettings.never.join('\n');never.rows=3;never.autocomplete='off';never.spellcheck=false;
+      never.onchange=()=>{actSettings=saveActSettings({...actSettings,never:never.value.split(/[\n,;]+/)},storage);never.value=actSettings.never.join('\n');};
+      node(googlePanel,'small','Drafts and sends to these are blocked, even if you approve or turn on auto-approve. Saved on this device.');
+    }
     const client=field(googlePanel,'Google OAuth client ID');
     client.autocomplete='off';client.spellcheck=false;client.placeholder='…apps.googleusercontent.com';
     try{client.value=storage?.getItem(clientSlot)||'';}catch{}
@@ -1419,7 +1492,13 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       const visible=turn.role==='assistant'?view.text.replaceAll('[Visitor]',PERSON).replaceAll('[Resident]',RES):view.text;
       const lookupRequest=turn.role==='assistant'&&!turn.limited&&findLookup(view.text).request;
       const ask=turn.role==='assistant'&&!turn.limited&&googleRequest(view.text);
-      if(ask){
+      const asked=!ask&&turn.role==='assistant'&&!turn.limited&&findAction(view.text);
+      if(asked){
+        const before=view.text.slice(0,Math.max(0,view.text.lastIndexOf('{'))).replace(/```(?:json)?\s*$/,'').trim();
+        if(before)renderChatText(card,before.replaceAll('[Visitor]',PERSON).replaceAll('[Resident]',RES),node);
+        node(card,'div','✉ '+SHORT+' asks · '+actLabels[asked.tool]+(asked.subject?' · '+asked.subject:asked.name?' · '+asked.name:'')+(turn===s.turns.at(-1)&&pendingAct?' · see the card under the message box':''));
+        const raw=node(card,'details','');node(raw,'summary','Original request');node(raw,'pre',turn.content);
+      }else if(ask){
         node(card,'strong',SHORT+' asks · '+googleActions.get(ask.ask));
         node(card,'p',ask.reason);
         if(ask.body)node(card,'pre',ask.body);
@@ -1541,6 +1620,35 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
         box.onchange=()=>{s.earsAuto=box.checked;};
         node(home,'small','Off: each moment waits in the message box for you to preview and send. On: it sends by itself, through the scrub, only when you haven’t typed anything. Each wake is one chat message and costs like one. Turns off when you lock.');
       }
+    }
+    // A write request's approve card: the exact words and recipients, then Approve or Decline.
+    if(pendingAct){
+      const act=pendingAct,p=act.prepared||{};
+      const box=node(home,'section','');box.className=act.state==='waiting'?'fetch sheet':'fetch';
+      box.setAttribute('role',act.state==='waiting'?'dialog':'region');box.setAttribute('aria-label',SHORT+'’s request to write in Google');
+      node(box,'strong',(act.state==='done'?'✓ ':act.state==='failed'||act.state==='declined'?'':'✉ ')+SHORT+' asks · '+(p.label||actLabels[act.action.tool]));
+      if(act.action.tool.startsWith('gmail')){
+        const to=field(box,'To');to.value=(act.to??(p.to||[]).join(', '))||act.action.to||'';to.autocomplete='off';
+        const cc=field(box,'Cc');cc.value=(act.cc??(p.cc||[]).join(', '))||act.action.cc||'';cc.autocomplete='off';
+        const editable=act.state==='waiting';to.disabled=cc.disabled=!editable;
+        to.oninput=()=>{act.to=to.value;};cc.oninput=()=>{act.cc=cc.value;};
+        if(act.reply)node(box,'small','A reply to '+(act.reply.from||'an email')+(act.reply.subject?' · '+act.reply.subject:''));
+        node(box,'p','Subject · '+(p.subject||'(no subject)'));
+      }else node(box,'p',(act.action.tool==='drive_create'?'New Google Doc · ':(p.mode==='replace'?'Replace all the text in · ':'Add to the end of · '))+(p.name||act.action.ref||''));
+      node(box,'pre',p.body||'');
+      if(p.placeholders?.length)node(box,'small','The words include '+p.placeholders.join(', ')+', which the privacy scrub put in. Check before you approve: they go out as they are.');
+      if(act.state==='waiting'&&p.problems?.length)node(box,'p',p.problems.join(' '));
+      if(act.note)node(box,'p',act.note);
+      if(act.state==='waiting'){
+        node(box,'small',act.action.tool==='gmail_send'?'Approve sends it from your Gmail right away. It can’t be unsent.':act.action.tool==='gmail_draft'?'Approve saves it in your Gmail Drafts. Nothing is sent.':act.action.tool==='drive_create'?'Approve makes a new Google Doc in your Drive.':'Approve changes that file in your Drive.');
+        const go=node(box,'button',act.action.tool==='gmail_send'?'Approve and send':act.action.tool==='gmail_draft'?'Approve draft':act.action.tool==='drive_create'?'Approve and make it':'Approve change',async()=>{
+          if(busy)return;go.disabled=true;
+          await approveAction(act);open({chatFirst:true});
+        });
+        go.className='gold';controls.push(go);
+        controls.push(node(box,'button','Decline',()=>{declineAction(act);open({chatFirst:true});}));
+      }else if(act.state!=='working')controls.push(node(box,'button','Close',()=>{if(pendingAct===act)pendingAct=null;open({chatFirst:true});}));
+      if(act.state!=='waiting'&&act.state!=='working')node(box,'small',SHORT+' gets a receipt of this with your next message.');
     }
     // A pending lookup and every review/approve step sit right under the message box,
     // so on a phone they show where you are already looking.
@@ -1707,7 +1815,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     function preview(first=false,included=new Set(),lookup=null){
       if(lookup&&pending?.result!==lookup)return;
       if(s.daily)s.day=dayKey();
-      const state=()=>lookup?{...s,googleOn:google.connected(),...webFlags(),draft:'',lookup}:sendState();
+      const state=()=>lookup?{...s,googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),draft:'',lookup}:sendState();
       invalidate();
       draft.blur?.();
       const skipped=[],flagged=[];
@@ -1868,8 +1976,11 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
             if(s.turns.length>=6)s.carry=[];
             dayReport=resultCode==='saved'?'Autosaved · '+s.day:resultCode==='queued'?'Encrypted on phone · cloud save pending. Retry on next unlock.':'Autosave failed. Save manually in Memory before leaving.';
           }
+          // A write request goes to its approve card. It never runs as a lookup.
+          const action=!result.limited&&s.fetchEnabled?findAction(amoeba.split(result.text,replyStatus).text):null;
+          if(action){await stageAction(action);if(version!==current)return;}
           // Every request the resident makes shows up for you, even one the House can't read, so none goes missing.
-          const found=!result.limited?findLookup(amoeba.split(result.text,replyStatus).text):{request:null,attempted:false};
+          const found=action?{request:null,attempted:false}:!result.limited?findLookup(amoeba.split(result.text,replyStatus).text):{request:null,attempted:false};
           if(found.request&&library&&s.fetchEnabled)await fetchLookup(found.request,version);
           else if(found.request||found.attempted){
             const error=found.request?'Lookups are off, so nothing was looked up. Turn it on in ⚙ Models & settings, then Retry.':'The House could not read this request: '+found.raw.slice(0,160);

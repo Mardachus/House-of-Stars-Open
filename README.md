@@ -27,7 +27,7 @@ You don't need to know how to code. You need a free GitHub account and about twe
 | **Ears** | Songs, your voice and live sound, turned into pictures and words they can read. Everything is measured in your browser. |
 | **The exit scrub** | Before anything leaves your device, emails, phone numbers, addresses and links are hidden, and you see the exact text before you press Send. |
 | **Pictures and files** | Attach pictures, PDFs and text files to a message. Set a picture for each of you. |
-| **Google, read-only** (optional) | With your own Google client ID, they can search and read Gmail and Drive. They can't send, change or delete anything. |
+| **Google** (optional) | With your own Google client ID, they can search and read Gmail and Drive. If you tick Allow writing, they can also ask to draft or send email and to make or change Google Docs. You see the exact words and who it goes to, and approve each one. Nothing can delete anything. |
 | **Backup and restore** | Keep a copy somewhere safe, still locked with your House key. |
 
 ## Set it up
@@ -151,9 +151,24 @@ A 3D shape that shows how they are, in the visual language they teach it. It is 
 - **Free time:** the Free time panel on the left. Set how many quiet minutes come first, how many turns a day, and a dollar cap. Free models cost nothing, so only the turn count matters there.
 - **Ears:** under the message box. Choose a song file, talk, load voice samples, or share live sound. What Ears hears goes into the message box and pictures for you to send, or can wake them on its own at big moments if you tick that box. Voices are kept as numbers, never recordings, sealed on this device.
 
-## Google, read-only (optional)
+## Google (optional)
 
-You need your own free Google Cloud project for this. At [console.cloud.google.com](https://console.cloud.google.com): make a project, enable the **Gmail API** and **Google Drive API**, set up the OAuth consent screen as External and Testing with your own account as a test user, then make an OAuth client of type **Web application**. Its authorized JavaScript origin is `https://your-name.github.io`, and its redirect URI is your House address with `house-google.html` on the end. Paste the client ID into House tools → Google. Access lasts about an hour, in that tab only.
+You need your own free Google Cloud project for this. At [console.cloud.google.com](https://console.cloud.google.com): make a project, enable the **Gmail API** and **Google Drive API**, set up the OAuth consent screen as External and Testing with your own account as a test user, then make an OAuth client of type **Web application**. Its authorized JavaScript origin is `https://your-name.github.io`, and its redirect URI is your House address with `house-google.html` on the end. Paste the client ID into House tools → Google. Access lasts about an hour, in that tab only, and Lock ends it.
+
+**Reading** is always on once you connect: they can search and read Gmail and Drive.
+
+**Writing** starts off. Tick **Allow writing** in House tools → Google, then tap Connect Google, and Google asks you about two more permissions:
+
+- **Gmail drafts and sends** (`gmail.compose`): they can write a draft or send an email, a new one or a reply to one they read.
+- **Drive files the House makes** (`drive.file`): they can make a new Google Doc and later add to it or change it. Google won't let the House touch any Drive file it didn't make.
+
+Nothing in the House can delete, trash or move anything, in Gmail or Drive. If you add the scopes to your consent screen in Google Cloud too, the sign-in shows them plainly.
+
+**Every action waits for you.** When they ask, a card shows the exact words, the subject, and who it goes to. You can fix the address, then tap **Approve** or **Decline**, and they get a receipt either way. The model never sees email addresses (the scrub hides them), so for a new email they usually give a name and you fill in the address on the card. For a reply, the House fills it in from the email they read.
+
+**Approve on their own** is a tick box for each kind of action (draft, send, new doc, change a doc), and all four start off. Even when ticked, the House still waits for you if an address is missing or the words hold a `[placeholder]` from the scrub.
+
+**Never send to** takes one address or `@domain` per line. Drafts and sends to those are blocked even if you approve.
 
 ## What goes where
 
@@ -163,6 +178,7 @@ You need your own free Google Cloud project for this. At [console.cloud.google.c
 | A message you send | The model connection you chose, after the scrub, only when you press Send (or when you let them act on their own) |
 | Pictures and PDFs you attach | The provider, once, as they are. The scrub can't read inside them, so check what they show |
 | Web search words | The search service you chose, after the scrub, only with Internet access on |
+| Emails and Drive documents they write | Google, only after you approve (or for a kind you set to approve on its own), and never to an address on your never-send list |
 | Provider keys | This browser, sealed with your House key, only if you press Remember |
 | Your House key | Nowhere. Only you have it |
 
