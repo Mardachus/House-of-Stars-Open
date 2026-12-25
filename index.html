@@ -1,0 +1,95 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later · Copyright (C) 2026 Mardachus and Aurelian -->
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<!-- The safety line. It lists every address this page may talk to; the browser blocks anything else.
+     To reach your own model server or SearXNG somewhere other than this computer, add its address
+     after http://127.0.0.1:* below, with a space before it, like:  https://ai.example.net
+     Don't add anything else. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; manifest-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://openrouter.ai/api/v1/models https://openrouter.ai/api/v1/chat/completions https://openrouter.ai/api/v1/key https://api.venice.ai/api/v1/ https://*.wikipedia.org/w/api.php https://gmail.googleapis.com/gmail/v1/users/me/ https://www.googleapis.com/drive/v3/ http://localhost:* http://127.0.0.1:*; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#14111c">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<title>House of Stars</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#14111c;color:#f7eff6;font:16px/1.6 system-ui;max-width:780px;padding:20px}h1,h2{font:normal 2rem Georgia;color:#ffe0a9;overflow-wrap:anywhere}small,time{color:#c6b6cc}button,input{font:inherit;color:inherit;background:#292133;padding:10px 14px;border-radius:12px;border:1px solid #56455e;cursor:pointer;max-width:100%}button:hover,button:focus{border-color:#efbf7d}input{width:100%}nav{position:sticky;top:0;background:#14111cf5;padding:10px 0;z-index:1}nav button{margin-right:8px}article{background:#241d2d;border-radius:16px;margin:12px 0;padding:16px;scroll-margin-top:90px}article.human{background:#382536}article button{padding:3px 9px;font-size:.85rem}article div{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0}#list button{width:100%;text-align:left;margin:4px 0;overflow-wrap:anywhere}#list small{display:block}strong{color:#ffe0a9}[hidden]{display:none!important}
+
+details{border:1px solid #594459;background:#211a2a;border-radius:16px;padding:16px;margin:12px 0}
+summary{cursor:pointer;color:#ffe0a9;overflow-wrap:anywhere}
+label{display:block;margin:14px 0 6px;color:#decde3}
+select,textarea{width:100%;font:inherit;display:block;min-width:0;color:inherit;background:#16121e;padding:12px;border:1px solid #604964;border-radius:12px}
+textarea{resize:vertical}button{margin:6px 5px 6px 0}button:disabled{opacity:.48}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;background:#20192a;padding:12px;border-radius:10px}
+nav{display:flex;gap:6px}nav button{margin:0}.gold{background:#ffda9e;color:#211825;font-weight:650;width:100%}
+[role=status]{color:#ffd491}small{display:block}section{margin:12px 0}
+button[aria-pressed=true]{background:#ffda9e;color:#241d2d}
+.moods{display:grid;grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:6px}
+.moods button{margin:0;padding:10px 4px;font-size:.94rem;min-height:46px}
+textarea,summary{scroll-margin:90px}summary{padding:5px 0}
+@media(max-width:480px){body{padding:12px}details{padding:10px}nav button{flex:1;padding:10px 4px}}
+main{overflow-wrap:anywhere}nav{flex-wrap:wrap}nav button{flex:1;padding:10px 4px}nav+ h1{margin-top:12px}article div strong{font-weight:750;color:#ffdfaa}article div em{font-style:italic;color:#ead8f7}
+#install{margin-top:24px;border-top:1px solid #594459;padding-top:14px}
+#install button{color:#ffda9e;border-color:#dfb778;min-height:48px}
+#install small{line-height:1.6}
+@media(display-mode:standalone){#install{display:none}body{padding-bottom:calc(24px + env(safe-area-inset-bottom))}}
+.fetch{padding:16px;border:1px solid #d9b27a;background:#241d2d;border-radius:14px;margin-top:16px;scroll-margin:90px}.fetch strong{color:#ffda9e}
+.avatar{width:36px;height:36px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:10px;border:1px solid #efbf7d}
+h1 .avatar{width:52px;height:52px}
+.attached{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0}.thumb{width:56px;height:56px;object-fit:cover;border-radius:10px}
+.amoeba{margin:8px 0 12px}
+.amoeba-view{display:block;width:100%;height:min(62vw,300px);margin:0 auto;touch-action:pan-y}
+.amoeba-caption{text-align:center;color:#ffe0a9;margin:4px 0}
+.amoeba ul{margin:6px 0 12px;padding-left:20px}.amoeba li{margin:4px 0}
+.palette{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:10px 0 4px}
+.chip{display:inline-flex;align-items:center;gap:7px;padding:5px 11px 5px 6px;border-radius:999px;border:1px solid #3d3049;background:#1d1726;color:#c6b6cc;font-size:.88rem;opacity:.7}
+.chip.today{opacity:1;color:#f7eff6}
+.chip.now{border:2px solid #ffda9e;font-weight:700;color:#ffe0a9;opacity:1;box-shadow:0 0 12px #ffda9e55}
+.chip i{width:18px;height:18px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff8,transparent 45%),linear-gradient(135deg,var(--a),var(--b));box-shadow:0 0 calc(var(--glow,0)*10px) var(--a)}
+.chip i.spiky{border-radius:30%;transform:rotate(45deg)}
+.chip i.reaching{border-radius:50% 50% 50% 10%}
+.ears{margin:12px 0}.ears-modes{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.ears-modes button{flex:1;margin:0;min-width:120px}
+.ears-pic{display:block;width:100%;border-radius:10px;margin:8px 0;image-rendering:auto}.ears-log{color:#ffd491;margin:6px 0;padding-left:20px}
+.ears pre{max-height:38vh}
+/* Side drawers: closed, two slim tabs on the screen edges, in a gutter the words never reach.
+   Open, the left one slides in with models and settings, the right one holds the amoeba. */
+details.drawer{position:fixed;top:38%;z-index:5;margin:0;padding:0;border:0;background:none;border-radius:0}
+details.drawer.left{left:0}details.drawer.right{right:0}
+details.drawer>summary{list-style:none;writing-mode:vertical-rl;padding:12px 4px;width:28px;background:#292133;border:1px solid #6a5370;color:#ffe0a9;font-size:.78rem;line-height:1.1;box-shadow:0 2px 12px #0008}
+details.drawer.left>summary{border-left:0;border-radius:0 12px 12px 0;transform:rotate(180deg)}
+details.drawer.right>summary{border-right:0;border-radius:0 12px 12px 0}
+details.drawer[open]>summary{writing-mode:horizontal-tb;transform:none;width:auto;border:1px solid #6a5370;border-radius:12px;padding:8px 12px}
+/* The edge tabs get their own gutter on narrow screens, so they never sit on top of words. */
+@media(max-width:880px){body{padding-left:38px;padding-right:38px}}
+details.drawer>summary::-webkit-details-marker{display:none}
+details.drawer[open]>summary{position:fixed;top:10px;z-index:8;box-shadow:0 2px 12px #0008}
+details.drawer.left[open]>summary{left:10px}details.drawer.right[open]>summary{right:10px}
+details.drawer[open]>summary::after{content:'  ✕'}
+details.drawer[open]>.drawer-body{position:fixed;top:0;bottom:0;width:min(92vw,440px);overflow:auto;overscroll-behavior:contain;background:#191420;padding:60px 14px calc(24px + env(safe-area-inset-bottom));z-index:7;box-shadow:0 0 0 100vmax #0009}
+details.drawer.left[open]>.drawer-body{left:0;border-right:1px solid #594459}
+details.drawer.right[open]>.drawer-body{right:0;border-left:1px solid #594459}
+details.drawer.right.full[open]>.drawer-body{width:100vw;border:0}
+details.drawer.right.full .amoeba-view{height:min(78vh,900px)}
+.near-box{display:flex;gap:6px;margin:4px 0 2px}.near-box button{margin:0;padding:6px 12px;font-size:.86rem;border-radius:999px}
+/* A lookup request pops up as a sheet over the page. */
+.fetch.sheet{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));max-width:620px;margin:0 auto;z-index:20;max-height:70vh;overflow:auto;box-shadow:0 0 0 100vmax #000b,0 8px 30px #000}
+.fetch.sheet button{min-height:44px}
+.fetch.quiet{padding:10px 14px;border-color:#594459;font-size:.92rem}.fetch.quiet p{margin:4px 0}
+.drawer-full{display:block;margin:0 0 10px}
+.models input[type=search]{margin:6px 0}
+.model-list{margin-top:8px}
+.model-group{display:block;margin:12px 0 4px}
+.model-fold{padding:8px 10px;margin:8px 0}
+.model-row{display:flex;gap:6px;align-items:stretch;margin:4px 0}
+.model-row .pick{flex:1;margin:0;text-align:left;padding:8px 10px;min-width:0}
+.model-row .pick span{display:block;overflow-wrap:anywhere}
+.model-row .pick small{font-size:.78rem;overflow-wrap:anywhere}
+.model-row.now .pick{border-color:#ffda9e;box-shadow:0 0 8px #ffda9e44}
+.model-row .star{margin:0;padding:8px 12px;font-size:1.2rem;color:#ffda9e;min-width:48px}
+select.swap{padding:9px 12px;font-size:.95rem}
+input[type=range]{padding:0;accent-color:#ffda9e}
+input[type=checkbox]{width:auto}
+</style></head>
+<body><main id="home">Opening the House…</main><script type="module" src="assets/house-app.js?v=31"></script></body></html>

@@ -1,0 +1,5 @@
+node_modules/
+*.house-key*
+house-key-*.txt
+house-backup-*.json
+.DS_Store
