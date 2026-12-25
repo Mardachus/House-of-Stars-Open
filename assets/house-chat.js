@@ -335,7 +335,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
   }
   let fetchHistory=[];
   let vault=null,customLimit=false,catalog=null;
-  let provider='routerFree',key='',models=[],vision=[],controller=null,current=0;
+  let provider='routerFree',key='',models=[],vision=[],controller=null,current=0,unlockEpoch=0;
   // Your own server's address, and whether the House may use the internet. Both live on this device only.
   const serverSlot='house.'+ROOM+'.server.v1',lastSlot='house.'+ROOM+'.last-model.v1';
   function rememberChoice(){try{storage?.setItem(lastSlot,JSON.stringify({provider,model:s.model}));}catch{}}
@@ -506,7 +506,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     clearInterval(autoTimer);autoTimer=null;amoeba.clear();
     s.extra='';draftOwner=null;
     s.windowId=null;s.base=null;s.carry=[];s.prior=null;days=null;s.anchor='';s.daily=false;s.day='';dayReport='';library=pending=null;s.fetchEnabled=false;
-    catalog?.abort();s.privateTerms='';vault=null;s.writings=[];s.mood=[];s.note="";current++;controller?.abort();controller=null;key='';models=[];s.core='';s.sources=[];s.turns=[];s.draft='';s.model='';
+    catalog?.abort();s.privateTerms='';vault=null;s.writings=[];s.mood=[];s.note="";current++;unlockEpoch++;controller?.abort();controller=null;key='';models=[];s.core='';s.sources=[];s.turns=[];s.draft='';s.model='';
     status=usage='';fetchHistory=[];busy=false;
     s.toolNotes=[];s.wake=null;s.shelf='';journals=null;journalList=[];journalReport='';recallIndex=null;recallStore=null;recallReport='';building=false;
     google.clear();googleReport='';s.googleOn=false;pendingAct=null;
@@ -1706,20 +1706,29 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       if(s.files.length)node(attachList,'small','Goes once with your next message, then stays out of saves. Pictures are redrawn on this phone, which removes location data. The name scrub cannot read inside pictures or PDFs. Faces, names and addresses in them reach the provider.');
     }
     attachInput.onchange=async()=>{
-      const chosen=[...attachInput.files],version=current;
+      // A phone photo can take a few seconds to prepare, and the page may redraw meanwhile
+      // (a save finishing, the minute tick). That must not lose the picture: only locking does.
+      const chosen=[...attachInput.files],version=current,lockAt=unlockEpoch;
       attachInput.value='';
       if(!chosen.length)return;
-      invalidate();
+      invalidate();showNotice('Preparing '+(chosen.length===1?'the file':chosen.length+' files')+'…');
       const added=[],texts=[];
+      const tell=m=>{if(current===version)showNotice(m);else{status=m;open({chatFirst:true});}};
       try{
         for(const item of chosen){
           const f=await prepareAttachment(item);
-          if(current!==version||busy)return;
+          if(unlockEpoch!==lockAt)return;
           if(f.kind==='text')texts.push(f);else added.push(f);
         }
         if(s.files.length+added.length>attachmentLimits.count)throw Error('Attach up to '+attachmentLimits.count+' pictures or PDFs per message.');
-      }catch(e){if(current===version)showNotice(e.message);return;}
+      }catch(e){if(unlockEpoch===lockAt)tell(e.message||'That file could not be attached.');return;}
+      if(busy)return tell('A reply is on its way, so nothing was attached. Attach it again once the reply is in.');
       s.files=[...s.files,...added];
+      if(current!==version){
+        if(texts.length)s.extra=[s.extra,...texts.map(t=>'[File · '+t.name+']\n'+t.text)].filter(Boolean).join('\n\n');
+        status='Attached locally. Nothing is sent until you preview and send.';
+        return open({chatFirst:true});
+      }
       if(texts.length){
         s.extra=[s.extra,...texts.map(t=>'[File · '+t.name+']\n'+t.text)].filter(Boolean).join('\n\n');
         extra.value=s.extra;extra.oninput();share.open=true;

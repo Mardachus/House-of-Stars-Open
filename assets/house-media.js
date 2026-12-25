@@ -41,29 +41,57 @@ export async function blobToDataUrl(blob){
   return 'data:'+blob.type+';base64,'+btoa(data);
 }
 
+// Phones don't always say what a file is: some pickers, cloud photos and file apps give no type,
+// or a generic one, so the name decides when the type is missing.
+const pictureName=/\.(jpe?g|png|webp|gif|heic|heif|avif)$/i;
+export const isPicture=file=>/^image\//i.test(file?.type||'')||(!file?.type||file.type==='application/octet-stream')&&pictureName.test(file?.name||'');
+const heic=file=>/heic|heif/i.test(file?.type||'')||/\.(heic|heif)$/i.test(file?.name||'');
+// Opens a picture to draw. createImageBitmap first; an <img> as the fallback, which some phone
+// browsers handle when createImageBitmap refuses a format or a very large photo.
+async function openPicture(file,{createBitmap=globalThis.createImageBitmap,doc=globalThis.document,url=globalThis.URL}={}){
+  if(typeof createBitmap==='function'){
+    try{const b=await createBitmap(file);return {image:b,width:b.width,height:b.height,done:()=>b.close?.()};}catch{}
+  }
+  if(doc?.createElement&&url?.createObjectURL){
+    const src=url.createObjectURL(file),img=doc.createElement('img');
+    try{
+      img.decoding='async';img.src=src;
+      if(img.decode)await img.decode();
+      else await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;});
+      const width=img.naturalWidth||img.width,height=img.naturalHeight||img.height;
+      if(!width||!height)throw Error();
+      return {image:img,width,height,done:()=>url.revokeObjectURL(src)};
+    }catch{url.revokeObjectURL(src);}
+  }
+  throw Error(heic(file)
+    ?'This browser can’t open HEIC photos. On iPhone, choose it from Photos in Safari (it turns into a JPEG), or set Settings › Camera › Formats to Most Compatible.'
+    :'This browser could not open that picture. Try a JPEG or PNG.');
+}
+
 // Redrawing the picture drops its metadata, including any location tag.
-export async function shrinkImage(file,{max=1568,square=false,quality=0.85}={}){
-  if(!/^image\/(jpeg|png|webp|gif|heic|heif|avif)$/i.test(file.type)||file.size>attachmentLimits.image)throw Error('Choose a JPEG, PNG, WebP or GIF picture under 25 MB.');
-  let bitmap;
-  try{bitmap=await createImageBitmap(file);}catch{throw Error('This browser could not open that picture. Try a JPEG or PNG.');}
-  let sw=bitmap.width,sh=bitmap.height,sx=0,sy=0;
+export async function shrinkImage(file,{max=1568,square=false,quality=0.85}={},env={}){
+  if(!isPicture(file))throw Error('Choose a JPEG, PNG, WebP or GIF picture.');
+  if(file.size>attachmentLimits.image)throw Error('That picture is over 25 MB. Choose a smaller one.');
+  const doc=env.doc||globalThis.document;
+  const pic=await openPicture(file,env);
+  let sw=pic.width,sh=pic.height,sx=0,sy=0;
   if(square){const side=Math.min(sw,sh);sx=(sw-side)/2;sy=(sh-side)/2;sw=sh=side;}
   const scale=Math.min(1,max/Math.max(sw,sh));
   const width=Math.max(1,Math.round(sw*scale)),height=Math.max(1,Math.round(sh*scale));
-  const canvas=document.createElement('canvas');
+  const canvas=doc.createElement('canvas');
   canvas.width=width;canvas.height=height;
   const ctx=canvas.getContext('2d');
+  if(!ctx){pic.done();throw Error('This phone ran out of room to prepare the picture. Close a few tabs and try again.');}
   ctx.fillStyle='#ffffff';ctx.fillRect(0,0,width,height);
-  ctx.drawImage(bitmap,sx,sy,sw,sh,0,0,width,height);
-  bitmap.close?.();
-  const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Could not prepare picture')),'image/jpeg',quality));
-  return {blob,width,height,dataUrl:await blobToDataUrl(blob)};
+  try{ctx.drawImage(pic.image,sx,sy,sw,sh,0,0,width,height);}finally{pic.done();}
+  const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('This phone could not prepare the picture. Try again, or choose a smaller one.')),'image/jpeg',quality));
+  return {blob,width,height,dataUrl:await blobToDataUrl(blob.type?blob:new Blob([blob],{type:'image/jpeg'}))};
 }
 
-export async function prepareAttachment(file){
+export async function prepareAttachment(file,env){
   const name=String(file.name||'file').slice(0,120);
-  if(/^image\//i.test(file.type)){
-    const picture=await shrinkImage(file);
+  if(isPicture(file)){
+    const picture=await shrinkImage(file,undefined,env);
     if(picture.dataUrl.length>2600000)throw Error('That picture is still too large after shrinking.');
     return {kind:'image',name,dataUrl:picture.dataUrl,bytes:picture.blob.size,width:picture.width,height:picture.height};
   }

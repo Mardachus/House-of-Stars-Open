@@ -78,3 +78,38 @@ test('pictures go only to models that list image input at zero price on the free
     assert.deepEqual(sent[1].provider.max_price,{prompt:0,completion:0,request:0});
   }finally{globalThis.fetch=before;}
 });
+
+// A stand-in for a phone browser: a bitmap decoder, an <img> fallback and a canvas that makes a JPEG.
+function phone({bitmap=true,img=true,width=4032,height=3024}={}){
+  const drawn=[];
+  const canvas={width:0,height:0,getContext:()=>({fillRect(){},drawImage:(...a)=>drawn.push(a)}),toBlob:cb=>cb(new Blob([new Uint8Array([0xff,0xd8,0xff,0xd9])],{type:'image/jpeg'}))};
+  const doc={createElement:tag=>tag==='canvas'?canvas:{decode:async()=>{if(!img)throw Error('no');},naturalWidth:width,naturalHeight:height}};
+  const url={createObjectURL:()=>'blob:x',revokeObjectURL(){}};
+  const createBitmap=async()=>{if(!bitmap)throw Error('no');return {width,height,close(){}};};
+  return {env:{doc,url,createBitmap},canvas,drawn};
+}
+test('phone photos attach even when the picker gives no type, and a refused decoder falls back to an image',async()=>{
+  const p=phone();
+  const typed=await prepareAttachment(new File([new Uint8Array(8)],'IMG_2041.jpg',{type:'image/jpeg'}),p.env);
+  assert.equal(typed.kind,'image');assert.match(typed.dataUrl,/^data:image\/jpeg;base64,/);
+  assert.equal(Math.max(p.canvas.width,p.canvas.height),1568);
+  const untyped=await prepareAttachment(new File([new Uint8Array(8)],'PXL_20261225.jpg',{type:''}),phone().env);
+  assert.equal(untyped.kind,'image');
+  const generic=await prepareAttachment(new File([new Uint8Array(8)],'photo.png',{type:'application/octet-stream'}),phone().env);
+  assert.equal(generic.kind,'image');
+  const fallback=await prepareAttachment(new File([new Uint8Array(8)],'big.jpg',{type:'image/jpeg'}),phone({bitmap:false}).env);
+  assert.equal(fallback.kind,'image');
+  await assert.rejects(prepareAttachment(new File([new Uint8Array(8)],'IMG_1.HEIC',{type:'image/heic'}),phone({bitmap:false,img:false}).env),/HEIC/);
+  await assert.rejects(prepareAttachment(new File([new Uint8Array(8)],'x.jpg',{type:'image/jpeg'}),phone({bitmap:false,img:false}).env),/could not open/);
+  await assert.rejects(prepareAttachment(new File([new Uint8Array(8)],'tool.exe',{type:''}),phone().env));
+});
+test('a picture being prepared is kept if the page redraws, and dropped only by locking',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const chat=readFileSync(new URL('../assets/house-chat.js',import.meta.url),'utf8');
+  const handler=chat.slice(chat.indexOf('attachInput.onchange=async'),chat.indexOf('controls.push(attachInput)'));
+  assert.doesNotMatch(handler,/if\(current!==version\|\|busy\)return;/);
+  assert.match(handler,/if\(unlockEpoch!==lockAt\)return;/);
+  assert.match(handler,/if\(current!==version\)\{[\s\S]*return open\(\{chatFirst:true\}\);/);
+  assert.match(handler,/if\(busy\)return tell\(/);
+  assert.match(chat,/current\+\+;unlockEpoch\+\+;/);
+});
