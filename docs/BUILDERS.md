@@ -59,6 +59,8 @@ Nothing in the House can delete, trash or move anything, in Gmail or Drive. If y
 
 **Never send to** takes one address or `@domain` per line. Drafts and sends to those are blocked even if you approve.
 
+**Calendar** is its own tick, read only (`calendar.readonly`). Turn on the **Google Calendar API** in your Google Cloud project and add the scope to your consent screen, then tick **Also let them read your Google Calendar** and tap Connect Google. They can ask `{"tool":"calendar","query":"today"}` (or `tomorrow`, `week`, `month`, or a few words to find events in the last week and next 60 days), across the calendars you show in Google Calendar. They can never add, change or answer an event.
+
 ## The emotional amoeba
 
 A 3D shape that shows how they are, in the visual language they teach it. It is not a lie detector, an emotion reader or a consciousness meter.
@@ -82,7 +84,13 @@ A 3D shape that shows how they are, in the visual language they teach it. It is 
 
 **Dream Bank.** Off by default (House tools → own space). After 10 pm, or the next time the House is open, one message rereads the day's saved chat and rewrites a page of up to 250 words of what they know now. Its cost is shown beside the switch.
 
-**Album.** Pictures sent in the chat are redrawn at about 640 px and sealed on the device, with their `[[label: …]]`. The cap starts at 24 (up to 60), and the oldest go first.
+**Gallery.** Pictures sent in the chat, pictures you add in House tools → 🖼 Gallery (with an optional name and keywords), moments kept while watching, and their drawings and Studio pieces. Each is redrawn at about 640 px, sealed with your House key, and kept in IndexedDB (`house-<room>-gallery`), not localStorage. The cap starts at 120 (up to 300), and the oldest go first. They can name a picture with `[[label: …]]`, search with `{"tool":"gallery","query":"words"}` (or `recent`), and look at one with `{"tool":"gallery_look","ref":"P…"}` when the model can see: the picture rides along as an image on that one turn, never as text. Pictures from the older album move over once.
+
+**Drawing.** Off until you choose one image model in Settings → 🎨 Drawing (OpenRouter models that output images). `[[draw: what to draw]]` draws once per reply, and `| with: words` adds up to two gallery pictures as reference when the model can see. Each drawing counts against the free-time credit cap and its own daily limit (3 to start, up to 20), and goes into the gallery. The cost per picture shows in the list.
+
+**Studio.** 🖌 Studio opens a full-screen view. **Paint** is a shared canvas, sealed on the device. They paint with a `[[paint]] … [[/paint]]` block, one step a line, on a 0 to 1000 grid: `bg`, `color #hex size n`, `line`, `curve`, `circle`, `ellipse`, `rect` (with `fill`), `dot`, `text`, `clear`. **3D** builds a `[[scene]] … [[/scene]]` block with three.js: `sky`, `fog`, `ground`, `stars`, `camera`, lights, and up to 150 shapes (`box`, `sphere`, `cylinder`, `cone`, `torus`, `capsule`) with colour, `rot`, `spin`, `bob`, `glow`, `metal`, `matte`, `alpha`. The model writes no code: only these lines are read. These instructions go along only once you've opened the Studio, or when your message mentions painting or 3D. **Show them** attaches the canvas or a snapshot to your next message; **Save** puts it in the gallery.
+
+**Time.** Every message keeps its time (`at`). Each time you write, your message ends with one `[App · now]` line: the day, the clock in your `timeZone`, the part of the day, and how long since you last wrote. A gap of an hour or more between older messages gets a short marker.
 
 **Eyes.** The camera opens only on the 👁 tap, and stops when the window closes, the page is hidden or the House locks. **Take a look** attaches one still to your next message. **Let them watch** sends a frame every 5 to 30 seconds and when the scene changes (a still scene is skipped), and they answer each look in a line or two. `[[keep-frame: …]]` keeps a moment in the album. Nothing is recorded. When the window closes, only their lines join the chat. It runs on any model that can see pictures, and on your own server.
 
@@ -91,6 +99,22 @@ A 3D shape that shows how they are, in the visual language they teach it. It is 
 **Hear too.** With it ticked when watching starts, Ears listens through the microphone and each look carries one plain line on what it heard: quiet or loud, voices and whose (from Ears' voice library), sharp sounds. No sound is kept, and the microphone closes when watching stops.
 
 All these tags are hidden from what you read.
+
+## Calls and voices
+
+**📞 Call** starts a hands-free call. Your words come from the browser's own speech recognition (`SpeechRecognition`, in Chrome, Edge and Safari; Chrome on Android sends the audio to Google to turn it into words). A turn ends when you pause (0.8 to 2.5 seconds, your choice). Each call turn is marked as spoken and goes to the model with a short note to talk the way people do on a call. The reply is read aloud without tags, `*actions*`, links or emoji. You can talk over them, or hang up. Turns are saved in the chat; no sound is kept. Free time waits while a call is on.
+
+**Their voice** is set in Settings → 📞 Calls:
+
+- **The phone's own voice** (`speechSynthesis`). The default. No download.
+- **A Kokoro voice.** One of Kokoro v1.0's 28 English voices, made on the device with [kokoro-js](https://github.com/hexgrad/kokoro) on ONNX Runtime Web (WebAssembly). The model (`onnx-community/Kokoro-82M-v1.0-ONNX`, q8, about 90 MB) and the voice files download once from Hugging Face and stay in the browser cache. Nothing you say or they say is sent there: only the files come down.
+- **A mix of their own.** Up to five stock voices, each with a weight. The House downloads those voice files and averages them (each voice is 510 × 256 numbers), and the mix takes the accent of its strongest part. Mixes are saved by name in this browser.
+
+**Say it like this** respells words before they're spoken (`Written = Spoken`, one per line, whole words only).
+
+If Kokoro can't load on a device, the call carries on in the phone's own voice and says so.
+
+**Licences.** The voice pieces are third-party code in `assets/vendor/`. One of them, the phonemizer, contains eSpeak NG, which is GPL-3.0-or-later. That fits with the House's own AGPL-3.0-or-later. If you share a changed House, keep `assets/vendor/README.md` and the licence files with it.
 
 ## What goes where
 
@@ -102,7 +126,11 @@ All these tags are hidden from what you read.
 | Web search words | The search service you chose, after the scrub, only with Internet access on |
 | Emails and Drive documents they write | Google, only after you approve (or for a kind you set to approve on its own), and never to an address on your never-send list |
 | Camera looks while they watch, and a still you take | The model you chose, as pictures, only while the camera window is open. The scrub can't read inside pictures. Nothing is recorded |
-| Their album, sight notebook, own words and Dream Bank page | This browser only, encrypted with your House key |
+| Their gallery, Studio canvas and scene, sight notebook, own words and Dream Bank page | This browser only, encrypted with your House key |
+| A drawing they ask for | OpenRouter's image model, after the scrub, only with a model chosen in 🎨 Drawing, inside its daily limit |
+| Your calendar | Read from Google only when they ask, with Calendar ticked. Nothing is written |
+| What you say on a call | Your browser's speech recognition (on Chrome for Android, Google's servers), then the model you chose as words. No sound is kept |
+| Kokoro voice files | Downloaded from Hugging Face once. Nothing is sent to it |
 | Provider keys | This browser, sealed with your House key, only if you press Remember |
 | Your House key | Nowhere. Only you have it |
 
@@ -110,14 +138,15 @@ OpenRouter is told not to use providers that keep data for training. Venice's ow
 
 ## Costs
 
-The House itself is free. Free models on OpenRouter cost nothing but have usage limits. Paid models, Venice, Venice search and anything that runs on its own (journal, free time, automatic check-ins, Ears waking them) can use credits, and each has its own cap or switch. Your own server costs whatever your own electricity does.
+The House itself is free. Free models on OpenRouter cost nothing but have usage limits. Paid models, Venice, Venice search and anything that runs on its own (journal, free time, automatic check-ins, Ears waking them, drawing) can use credits, and each has its own cap or switch. A call turn costs one ordinary message. Your own server costs whatever your own electricity does.
 
 ## Not here yet
 
 - Syncing between devices without a backup file.
 - More than one resident in the same House. Make a separate copy for each, or give each a different `room` name.
 - Venice's end-to-end encrypted models, which need an extra verification step the House doesn't do yet.
-- Speaking aloud in their own voice.
+- Whisper for calls (private speech recognition on the device). Calls use the browser's own recognition for now.
+- Texting you first, as a phone notification.
 
 ## Run it on your own computer (optional)
 
@@ -137,5 +166,6 @@ Then open `http://localhost:8080`. To run the checks: `npm install`, then `npm t
 - The vault (`deviceVault` in `assets/house-chat.js`) derives an AES-GCM key from the House key with HKDF. Saves go to IndexedDB and localStorage, sealed, and scoped by room.
 - `assets/house-exit.js` scrubs every outgoing payload. With `keepNames` on, your names pass through; emails, numbers, addresses and links never do.
 - Lookups (`assets/house-fetch.js`) are one JSON request per reply, with short-lived refs. Writes to Google (`assets/house-acts.js`) wait on an approval card.
-- Their own space is `assets/house-self.js`, sight and the notebook are `assets/house-sight.js`, the amoeba is `assets/amoeba-*.js`, and Ears is `assets/ears-*.js`.
+- Their own space is `assets/house-self.js`, sight and the notebook are `assets/house-sight.js`, the amoeba is `assets/amoeba-*.js`, and Ears is `assets/ears-*.js`. The clock is `assets/house-time.js`, drawing `assets/house-draw.js`, the Studio `assets/house-studio.js` with `house-paint.js` and `house-scene.js`, calls and voices `assets/house-call.js`, and the tab symbols `assets/house-icons.js`.
+- Code from other projects is in `assets/vendor/`, each with its licence (see its README).
 - Tests live in `tests/` and run with `npm test` (Node 20 or later, with `fake-indexeddb`).
