@@ -107,8 +107,10 @@ test('panel: moves from a reply play and land in the sealed history; reflex and 
 test('the panel tells hold from squish, keeps the path of each touch, and the dodge needs his ticklish reflex',()=>{
   const panel=readFileSync(new URL('../assets/amoeba-panel.js',import.meta.url),'utf8');
   const wire=panel.slice(panel.indexOf('function wireTouch'),panel.indexOf('// Draws the panel'));
-  assert.match(wire,/g\.mode='hold';g\.since=clock\(\);g\.holdY=g\.y;renderer\?\.lean\(g\.dir,true\)/);
-  assert.match(wire,/if\(e\.clientY-g\.holdY>18\)\{g\.mode='squish'/);
+  assert.match(wire,/g\.mode='hold';g\.since=clock\(\);g\.holdY=g\.y;g\.holdX=g\.x;g\.rub=0;renderer\?\.lean\(g\.dir,true\)/);
+  assert.match(wire,/const down=e\.clientY-g\.holdY,side=Math\.abs\(e\.clientX-g\.holdX\),need=clock\(\)-g\.since>2000\?64:44;/,'a firm hold that drifts a little stays a hold');
+  assert.match(wire,/if\(g\.mode==='hold'&&down>need&&side<down\*0\.7\)\{g\.mode='squish'/);
+  assert.match(wire,/g\.rubs=\(g\.rubs\|\|\[\]\)\.filter\(r=>now-r\[0\]<1500\)/,'scritches need real rubbing, not jitter');
   assert.match(wire,/if\(g&&pointers\.size===2\)/);
   assert.match(wire,/event\.shape=strokeShape\(t\.pts\);event\.pace=paceOf/);
   assert.match(wire,/if\(ticklish&&!g\.dodged&&now-lastDodge>3500&&isTickle/);
