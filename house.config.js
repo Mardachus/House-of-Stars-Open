@@ -34,7 +34,7 @@ export default {
   // the address that ends in /v1. For example 'http://localhost:8000/v1' for vLLM,
   // 'http://localhost:11434/v1' for Ollama, 'http://localhost:30000/v1' for SGLang,
   // or 'https://chat.example.net/api/v1' for Open WebUI. You can also type it in the House.
-  // If it isn't on this same computer, add it to index.html too. The README shows how.
+  // If it isn't on this same computer, add it to index.html too. docs/BUILDERS.md shows how.
   localServer: '',
   localServerLabel: 'My server',
 

@@ -92,7 +92,7 @@ export function compose(row,kind='poke',{rand=Math.random,intensity=1}={}){
     let hop=(rand()*2-1)*r.range*(0.5+wander*0.5);
     if(kind==='squish')hop=r.range*1.2-i*(r.range*1.5/n);       // squeezed up, then deflating
     if(kind==='poke'&&i===0)hop+=2;                              // a little startle on the first one
-    // No squeaky-toy highs: nothing climbs past 1400 Hz, which also keeps Freja calm.
+    // No squeaky-toy highs: nothing climbs past 1400 Hz, which also keeps pets calm.
     const f=clamp(r.pitch*Math.pow(2,hop/12),90,PEAK/Math.pow(2,(Math.max(0,r.chirp)/2+r.arch+r.lead*7)/12));
     const first=i===0&&r.lead>0;
     const d=clamp(r.length*(0.8+rand()*0.4)*(first?1+r.lead*1.2:1),0.02,0.8);

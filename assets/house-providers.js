@@ -27,7 +27,7 @@ export function serverBase(input,{pageProtocol=globalThis.location?.protocol||'h
 }
 
 // Does this page's safety line (the Content-Security-Policy in index.html) let it reach that address?
-// If not, the browser blocks the call before it leaves, and the README says how to add it.
+// If not, the browser blocks the call before it leaves, and docs/BUILDERS.md says how to add it.
 export function cspAllows(base,doc=globalThis.document){
   const meta=doc?.querySelector?.('meta[http-equiv="Content-Security-Policy"]');
   if(!meta)return true;
@@ -50,7 +50,7 @@ export function cspAllows(base,doc=globalThis.document){
 }
 
 function reachError(where,base){
-  return Error('The House couldn’t reach '+where+'. '+(base?'Check that the server is running, that the address ends in /v1, and that it allows this page (see “Letting the House reach your server” in the README). ':'Check your connection. ')+'Nothing was resent.');
+  return Error('The House couldn’t reach '+where+'. '+(base?'Check that the server is running, that the address ends in /v1, and that it allows this page (see “Letting the House reach your server” in docs/BUILDERS.md). ':'Check your connection. ')+'Nothing was resent.');
 }
 const statusText={400:'The server rejected the request. Check the model name and the context size.',401:'The server rejected the key.',402:'Check your credit balance.',403:'This key can’t use that model or server.',404:'The server has no such model or path. Check the address ends in /v1 and reload models.',413:'The request was too large for the server. Remove some context.',429:'Rate or usage limit reached. Try again later.'};
 

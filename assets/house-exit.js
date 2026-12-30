@@ -101,7 +101,7 @@ export function protectedCopy(state,first,keys=[],skipped=[],included=new Set(),
   }
   return {
     lookup,model:state.model,limit:state.limit,mood:(state.mood||[]).map(x=>clean(x,'status')),
-    anchor:clean(state.anchor||'','continuity note'),wake:clean(state.wakeText||'','journal memory'),note:clean(state.note||'','status note'),core:clean(state.core||'','authored text'),
+    self:clean(state.selfWords||'','your own words'),album:clean(state.albumText||'','album labels'),sight:clean(state.sightText||'','sight notebook'),readback:clean(state.readbackText||'','reading yourself back'),know:clean(state.knowText||'','what you know now'),anchor:clean(state.anchor||'','continuity note'),wake:clean(state.wakeText||'','journal memory'),note:clean(state.note||'','status note'),core:clean(state.core||'','authored text'),
     writings:(state.writings||[]).map(({text,path},i)=>({text:clean(text,'writing '+(i+1),(path||'')+'\n'+text)})),
     sources:state.sources.map(({sender,blocks},i)=>({
       sender:['assistant','human','user'].includes(sender)?sender:'unknown',
