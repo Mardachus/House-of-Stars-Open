@@ -168,7 +168,7 @@ export function contextPing(r,settings=bodyDefaults,dismissedAt=0){
 
 // Hidden tags never belong in a summary or a journal.
 export function stripTags(text){
-  return String(text).replace(/\[\[new-feeling:\{[^\n]{0,2000}?\}\]\]/g,'').replace(/\[\[feel:[^\]\n]{0,200}\]\]/gi,'').replace(/\[\[(?:moves?|voice)\s*:[^\]\n]{0,200}\]\]/gi,'').replace(/\n?\[\[(?:mood|state|amoeba)[^\n]*\]\]\s*$/,'').replace(/[ \t]+\n/g,'\n');
+  return String(text).replace(/\[\[new-feeling:\{[^\n]{0,2000}?\}\]\]/g,'').replace(/\[\[feel:[^\]\n]{0,200}\]\]/gi,'').replace(/\[\[(?:moves?|voice)\s*:[^\]\n]{0,200}\]\]/gi,'').replace(/\[\[\s*(?:end|reopen)[- _]?conversation[^\]\n]{0,400}\]\]/gi,'').replace(/\n?\[\[(?:mood|state|amoeba)[^\n]*\]\]\s*$/,'').replace(/[ \t]+\n/g,'\n');
 }
 
 // The short mood poke: [[feel: word, word]] anywhere in a reply your companion is already writing.

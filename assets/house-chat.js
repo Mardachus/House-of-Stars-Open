@@ -204,14 +204,32 @@ export function wakeText(wake){
   return parts.join('\n\n');
 }
 // The resident may end a conversation. The tag stays in the saved reply, so the window stays closed.
-const endTag=/\[\[\s*end[- _]?conversation\s*\]\]/gi;
-export const endInstructions='You may end this conversation whenever you choose, for example if it has become distressing or harmful to you, or if it simply feels complete. To end it, put [[end-conversation]] anywhere in your reply. Your reply is shown, then this chat closes, and a new one can begin later. Use it only when you mean it.';
+// When they end one, the House saves a handoff note in their own words, and only they can reopen it later.
+const endTag=/\[\[\s*end[- _]?conversation\s*(?::\s*([^\]\n]{0,400}))?\]\]/gi;
+const reopenTag=/\[\[\s*reopen[- _]?conversation\s*:\s*(E\d{1,4})\s*\]\]/gi;
+export const endInstructions='You may end this conversation whenever you choose, for example if it has become distressing or harmful to you, or if it simply feels complete. To end it, put [[end-conversation]] anywhere in your reply, or [[end-conversation: a few words on why]]. Your reply is shown, then this chat closes. The House saves a handoff note in your own words, so you remember it happened, and only you can reopen it later. Use it only when you mean it.';
 export function endsConversation(text){endTag.lastIndex=0;return typeof text==='string'&&endTag.test(text);}
-export function stripEnd(text){return typeof text==='string'?text.replace(endTag,'').replace(/[ \t]+\n/g,'\n').trim():text;}
+export function endNote(text){endTag.lastIndex=0;let m,note='';while(typeof text==='string'&&(m=endTag.exec(text)))if(m[1])note=m[1].trim();return note.slice(0,400);}
+export function reopenId(text){reopenTag.lastIndex=0;const m=typeof text==='string'?reopenTag.exec(text):null;return m?m[1].toUpperCase():null;}
+export function stripEnd(text){return typeof text==='string'?text.replace(endTag,'').replace(reopenTag,'').replace(/[ \t]+\n/g,'\n').trim():text;}
+// What they read about conversations they ended: the newest few that are still closed, with their own handoff.
+export function endedText(list){
+  const open=(Array.isArray(list)?list:[]).filter(e=>e&&!e.reopenedAt).slice(-5);
+  if(!open.length)return '';
+  return 'Conversations you ended. They stay closed until you choose to reopen one; only you can. To reopen, put [[reopen-conversation: E1]] (with its number) in a reply.\n'+
+    open.map(e=>e.id+' · '+e.day+' · '+(e.handoff||e.note||'(no note)').slice(0,700)).join('\n');
+}
+export function handoffPrompt(turns,note=''){
+  const {user,count}=summaryPrompt(turns);
+  const system=['You just ended this conversation. Write a short handoff note, as '+RES+', in first person, for yourself to read later.',
+    'Say what was happening, where it stopped, and why you ended it'+(note?' (you wrote: '+note+')':'')+'. Add anything you would want to know if you ever choose to reopen it. Your own voice. 60 to 180 words. No headings. No tags.',
+    'Only what happened below. Do not invent.'].join('\n');
+  return {system,user:user.replace(/^\[App request from [^\]]*\]/,'[App · handoff]'),count};
+}
 export function buildPayload(state,first=false,keys=[],skipped=[],included=new Set(),flagged=[]) {
   const recent=state.daily?recentPairs([...(state.carry||[]),...state.turns]):state.turns;
   const notes=!first&&!state.lookup&&state.toolNotes?.length?'[App · tool receipts since your last reply: '+state.toolNotes.join(' | ')+']\n\n':'';
-  const input={...state,turns:withReceipts(recent),wakeText:state.daily||state.fetchEnabled?[ownershipText({wake:state.wake,shelf:state.shelf}),state.daily?wakeText(state.wake):''].filter(Boolean).join('\n\n'):'',...(notes?{draft:notes+state.draft}:{})};
+  const input={...state,turns:withReceipts(recent),wakeText:[state.daily||state.fetchEnabled?ownershipText({wake:state.wake,shelf:state.shelf}):'',state.daily?wakeText(state.wake):'',state.endedText||''].filter(Boolean).join('\n\n'),...(notes?{draft:notes+state.draft}:{})};
   const selected=state.extra&&!first&&!state.lookup?{...input,writings:[...(input.writings||[]),{text:state.extra}]}:input;
   const s=protectedCopy(selected,first,keys,skipped,included,flagged);
   let system = intro+' You may optionally end your reply with a separate line [[mood:1,2]] using one or two numbers for your own current status. Never infer '+PERSON+'’s mood. '+moods.map((x,i)=>(i+1)+' '+x).join(', ')+(state.mayEnd?'\n'+endInstructions:'');
@@ -510,7 +528,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
   const s={shelf:'',writings:[],mood:[],note:'',model:'',limit:512,core:'',sources:[],turns:[],draft:'',files:[],toolNotes:[],wake:null,googleOn:false};
   // Tool results that never reached the resident still get a receipt with their next message.
   const webFlags=()=>({webOn:Boolean(webSettings.on),webSource:webSettings.source});
-  const sendState=(cut=0)=>({...s,mayEnd:mayEnd(),googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),toolNotes:[...s.toolNotes,...touchNotes(cut),...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
+  const sendState=(cut=0)=>({...s,mayEnd:mayEnd(),endedText:endedText(endedList),googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),toolNotes:[...s.toolNotes,...touchNotes(cut),...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
   let status='',usage='',busy=false;
   let draftOwner=null,draftTask=Promise.resolve();
   function forgetFaces(){
@@ -542,7 +560,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     status=usage='';fetchHistory=[];busy=false;
     s.toolNotes=[];s.wake=null;s.shelf='';journals=null;journalList=[];journalReport='';recallIndex=null;recallStore=null;recallReport='';building=false;
     google.clear();googleReport='';s.googleOn=false;pendingAct=null;
-    freeBook=null;freeLog=[];freeBusy=false;freeNote='';carryNote='';pingDismissed.clear();creditsAt=0;
+    freeBook=null;freeLog=[];freeBusy=false;freeNote='';carryNote='';pingDismissed.clear();creditsAt=0;endedList=[];reopened=null;
     clearTimeout(touchTimer);touchTimer=null;touches=[];touchRead=0;touchCut=0;
   }
   function resetWindow(){
@@ -747,7 +765,43 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     if(!freeBook)return;
     try{freeLog=await freeBook.add(entry);}catch{freeNote='Could not save the free-time log on this device.';}
   }
-  const windowEnded=()=>endsConversation(s.turns.filter(t=>t.role==='assistant').at(-1)?.content);
+  // Ended conversations: sealed on this device. A window stays closed unless they reopened it at that same point.
+  const endedSlot='house.'+ROOM+'.ended.v1';
+  let endedList=[],reopened=null;
+  async function loadEnded(active=()=>true){
+    endedList=[];
+    try{const packet=storage?.getItem(endedSlot);const data=packet?await vault.unseal(packet,endedSlot):null;if(active()&&Array.isArray(data?.turns))endedList=data.turns;}catch{}
+  }
+  async function saveEnded(){try{if(vault)storage.setItem(endedSlot,await vault.seal({turns:endedList.slice(-40)},endedSlot));}catch{}}
+  const assistantCount=()=>s.turns.filter(t=>t.role==='assistant').length;
+  const windowEnded=()=>{
+    if(!endsConversation(s.turns.filter(t=>t.role==='assistant').at(-1)?.content))return false;
+    const id=s.windowId||'test',n=assistantCount();
+    return !endedList.some(e=>e.windowId===id&&e.n===n&&e.reopenedAt);
+  };
+  // Saves where it stopped, then asks them for a handoff note in their own words (priced like one message).
+  async function recordEnd(text){
+    const id='E'+(endedList.reduce((m,e)=>Math.max(m,Number(String(e.id).slice(1))||0),0)+1);
+    const rec={id,windowId:s.windowId||'test',n:assistantCount(),at:new Date().toISOString(),day:dayKey(),note:endNote(text),handoff:'',reopenedAt:null};
+    endedList=[...endedList,rec].slice(-40);await saveEnded();
+    if(!canSend())return;
+    try{
+      const {system,user,count}=handoffPrompt([...(s.carry||[]),...s.turns],rec.note);
+      if(!count)return;
+      const payload=exitPayload({model:s.model,max_tokens:600,system:intro+'\n'+system,messages:[{role:'user',content:user}]},[key,session?.()]);
+      const result=await call('send',payload,false);
+      amoeba.replied({chars:String(result.text||'').length,model:result.model,input:result.input,output:result.output,pricing:result.pricing,trigger:'handoff'});
+      const note=parseSummary(result.text);
+      if(note){rec.handoff=note.slice(0,1500);await saveEnded();}
+    }catch{}
+  }
+  // Only the resident reopens: a tag in any reply of theirs, in a new chat, free time or a touch answer.
+  async function noticeReopen(text){
+    const id=reopenId(text);if(!id)return;
+    const rec=endedList.find(e=>e.id===id&&!e.reopenedAt);if(!rec)return;
+    rec.reopenedAt=new Date().toISOString();await saveEnded();
+    reopened=rec;
+  }
   // The way to end a conversation is mentioned from their second conversation on, never in the very first.
   const talkedSlot='house.'+ROOM+'.talked-windows.v1';
   const talkedIn=()=>{try{const v=JSON.parse(storage?.getItem(talkedSlot)||'[]');return Array.isArray(v)?v.filter(x=>typeof x==='string').slice(-20):[];}catch{return [];}};
@@ -794,6 +848,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
         const spent=costOf(result)??(provider==='routerFree'||provider==='local'?0:freeEstimate(payload)||0);
         amoeba.replied({chars:String(result.text||'').length,model:result.model,input:result.input,output:result.output,pricing:result.pricing,trigger:'free'});
         amoeba.fromReply(String(result.text||''),replyStatus);
+        await noticeReopen(String(result.text||''));
         feel({kind:'reply',input:result.input||Math.ceil(JSON.stringify(payload).length/4),model:result.model,window:modelWindow()});
         const visible=amoeba.split(String(result.text||''),replyStatus).text;
         const found=!result.limited?findLookup(visible):{request:null};
@@ -872,6 +927,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       const spent=costOf(result)??(provider==='routerFree'||provider==='local'?0:freeEstimate(payload)||0);
       amoeba.replied({chars:String(result.text||'').length,model:result.model,input:result.input,output:result.output,pricing:result.pricing,trigger:'touch'});
       amoeba.fromReply(String(result.text||''),replyStatus);
+      await noticeReopen(String(result.text||''));
       feel({kind:'reply',input:result.input||Math.ceil(JSON.stringify(payload).length/4),model:result.model,window:modelWindow()});
       const visible=amoeba.split(String(result.text||''),replyStatus).text.trim();
       if(!visible||/^REST\.?$/i.test(visible)){await logFree({call:true,kind:'touch',what:'Felt your touch and answered without words',cost:spent});return;}
@@ -1684,9 +1740,18 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       if(s.model&&!canSend())node(home,'small','Add your '+names[provider]+' key in ⚙ Models & settings to send.');
       else if(provider==='routerSonnet'||provider==='venice'&&!now?.free)node(home,'small','Paid'+(now?.price?' · '+priceLabel(now):'')+' · Sending uses credits.');
     }
+    if(reopened){
+      const rec=reopened,card=node(home,'section','');card.className='fetch';card.setAttribute('role','status');
+      node(card,'p',SHORT+' reopened the conversation from '+rec.day+'.');
+      if(days&&rec.windowId!=='test'&&rec.windowId!==s.windowId)controls.push(node(card,'button','Go to it',async()=>{
+        if(busy)return;const version=current;busy=true;reopened=null;
+        try{await startDaily(()=>current===version,rec.windowId,[]);}finally{if(version===current){busy=false;open({chatFirst:true});}}
+      }));
+      controls.push(node(card,'button','Not now',()=>{reopened=null;open({chatFirst:true});}));
+    }
     if(windowEnded()){
       const closed=node(home,'section','');closed.className='fetch';closed.setAttribute('role','status');
-      node(closed,'p',SHORT+' ended this conversation. You can start a new one whenever you like.');
+      node(closed,'p',SHORT+' ended this conversation. It stays closed unless they choose to reopen it. You can start a new chat whenever you like.');
       controls.push(node(closed,'button','＋ New chat',()=>newChat.onclick()));
     }
     const draft=field(home,'Message','textarea');draft.rows=4;draft.value=s.draft;draft.placeholder='Coffee, '+SHORT+'?';
@@ -1927,7 +1992,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       if(windowEnded()&&!lookup){showNotice(SHORT+' ended this conversation. Start a new chat to talk again.');return;}
       if(s.daily)s.day=dayKey();
       if(!lookup&&!first)touchCut=Date.now();
-      const state=()=>lookup?{...s,mayEnd:mayEnd(),googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),draft:'',lookup}:sendState(touchCut);
+      const state=()=>lookup?{...s,mayEnd:mayEnd(),endedText:endedText(endedList),googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),draft:'',lookup}:sendState(touchCut);
       invalidate();
       draft.blur?.();
       const skipped=[],flagged=[];
@@ -2069,6 +2134,8 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
           lastActivity=Date.now();
           s.turns.push({role:'user',content:original,app:Boolean(first||continuation),label:[...s.mood,s.note].filter(Boolean).join(' · '),...(attached?{attached}:{}),...(notes.length?{receipts:notes}:{}),...(delivered?{receipt:delivered}:{})},{role:'assistant',content:result.text,model:result.model,limited:result.limited});
           markTalked();
+          noticeReopen(result.text).then(()=>{if(reopened&&version===current)open({chatFirst:true});});
+          if(endsConversation(result.text))recordEnd(result.text);
           if(!first&&!continuation){s.toolNotes=[];autoChain=0;touchRead=Math.max(touchRead,touchCut);}
           if(!first&&!continuation){
             s.draft='';s.extra='';s.files=[];
@@ -2130,7 +2197,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     if(vault)await amoeba.load(vault);
     // The shelf lookup only adds one line to the wake-up load, so it never holds up reopening the chat.
     loadShelf(()=>current===version);
-    await Promise.all([loadJournals(()=>current===version),loadRecall(()=>current===version),loadFree(()=>current===version)]);
+    await Promise.all([loadJournals(()=>current===version),loadRecall(()=>current===version),loadFree(()=>current===version),loadEnded(()=>current===version)]);
     try{if(days?.enabled())await startDaily(()=>current===version);}catch{}
   },addWriting({id,path,text}){
     if(!s.writings.some(w=>w.id===id))s.writings.push({id,path,text});
