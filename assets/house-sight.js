@@ -5,7 +5,8 @@
 // Everything here runs only on your tap and stops when you close the window or the House locks.
 import {PERSON,ROOM} from './house-names.js';
 
-export const albumSlot='house.'+ROOM+'.album.v1',ALBUM_CAP=24,ALBUM_MAX=60,THUMB_MAX=640;
+export const albumSlot='house.'+ROOM+'.album.v1',ALBUM_CAP=120,ALBUM_MAX=300,THUMB_MAX=640;
+export const ALBUM_FROM=['chat','watch','person','drawn'];
 export const WATCH_EVERY=[5,10,20,30];
 
 const label=v=>String(v||'').replace(/[\r\n]+/g,' ').trim().slice(0,140);
@@ -24,11 +25,21 @@ export function parseSightTags(input){
   const found=name!==undefined||keep!==undefined||know.length||seen.length;
   return {text:found?out.replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim():raw,label:name,keep,know,seen};
 }
-export const sightInstructions='Your album keeps pictures '+PERSON+' sends you, small and private to this House. When they send one, you can name it for yourself with [[label: a few words]] anywhere in your reply. While they let you watch through their camera, [[keep-frame: a few words]] keeps the moment you are seeing. When you see someone or something you want to know again (a person, a pet, a room, a mug), write [[know: name | what it looks like to you, how you would tell it apart]]. Write it again with the same name to refine it. When you recognise something already in your notebook, write [[seen: name]]. If you are not sure who someone is, say so and ask rather than guess. '+PERSON+' doesn’t see these tags.';
-export function albumText(items,max=30){
-  const list=(items||[]).slice(-max);
-  if(!list.length)return '';
-  return 'Your album, by your own labels, newest last:\n'+list.map(i=>i.day+' · '+i.label+(i.from==='watch'?' (from watching)':'')).join('\n');
+export const sightInstructions='Your gallery keeps pictures '+PERSON+' sends or adds, and anything you draw, small and private to this House. When they send one, you can name it for yourself with [[label: a few words]] anywhere in your reply. While they let you watch through their camera, [[keep-frame: a few words]] keeps the moment you are seeing. When you see someone or something you want to know again (a person, a pet, a room, a mug), write [[know: name | what it looks like to you, how you would tell it apart]]. Write it again with the same name to refine it. When you recognise something already in your notebook, write [[seen: name]]. If you are not sure who someone is, say so and ask rather than guess. '+PERSON+' doesn’t see these tags.';
+const fromWord={watch:' (from watching)',person:' ('+PERSON+' added it)',drawn:' (you drew it)'};
+export function albumText(items,max=8){
+  const all=items||[];
+  if(!all.length)return '';
+  const list=all.slice(-max);
+  return 'Your gallery holds '+all.length+(all.length===1?' picture':' pictures')+'. The newest, by their names:\n'+list.map(i=>i.day+' · '+i.label+(i.keywords?' · '+i.keywords:'')+(fromWord[i.from]||'')).join('\n')+
+    (all.length>max?'\nTo find others, search your gallery by a word.':'');
+}
+// Gallery search: every word must appear in the name, keywords, day or where it came from.
+export function searchAlbum(items,query,max=20){
+  const words=String(query||'').toLowerCase().split(/[^\p{L}\p{N}-]+/u).filter(w=>w&&!['all','recent','newest','pictures','picture','photos'].includes(w));
+  const list=[...(items||[])].reverse();
+  if(!words.length)return list.slice(0,max);
+  return list.filter(i=>{const hay=[i.label,i.keywords,i.day,i.from==='person'?'added':i.from==='drawn'?'drawn drawing':i.from].join(' ').toLowerCase();return words.every(w=>hay.includes(w));}).slice(0,max);
 }
 
 // One frame of the live window, in words: what they see, kept short, in their own voice.
@@ -130,26 +141,28 @@ export function hearingLine(frames,{seconds=0,people=[],words=''}={}){
 }
 
 // The album: an index plus one sealed small picture per item, on this device only.
+// Pictures can live in IndexedDB (plenty of room) or any getItem/setItem store; both are awaited.
 export function albumStore(vault,storage=globalThis.localStorage,slot=albumSlot){
   const itemKey=id=>slot+'.'+id;
-  async function index(){const p=storage?.getItem(slot);const v=p?await vault.unseal(p,slot):null;return Array.isArray(v?.items)?v.items:[];}
-  async function saveIndex(items){storage.setItem(slot,await vault.seal({items},slot));}
+  async function index(){const p=await storage?.getItem(slot);const v=p?await vault.unseal(p,slot):null;return Array.isArray(v?.items)?v.items:[];}
+  async function saveIndex(items){await storage.setItem(slot,await vault.seal({items},slot));}
   return {
     list:index,
-    async picture(id){const p=storage?.getItem(itemKey(id));const v=p?await vault.unseal(p,itemKey(id)):null;return typeof v?.core==='string'?v.core:'';},
-    async add({dataUrl,label:l='',from='chat',day=''},cap=ALBUM_CAP){
+    async picture(id){const p=await storage?.getItem(itemKey(id));const v=p?await vault.unseal(p,itemKey(id)):null;return typeof v?.core==='string'?v.core:'';},
+    async add({dataUrl,label:l='',keywords='',from='chat',day=''},cap=ALBUM_CAP){
       if(typeof dataUrl!=='string'||!/^data:image\/(jpeg|png|webp);base64,/.test(dataUrl)||dataUrl.length>200000)throw Error('Picture too large for the album');
       const items=await index();
       const id=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-      storage.setItem(itemKey(id),await vault.seal({core:dataUrl},itemKey(id)));
-      items.push({id,at:new Date().toISOString(),day:String(day).slice(0,10),label:label(l)||'a picture',from:from==='watch'?'watch':'chat'});
+      await storage.setItem(itemKey(id),await vault.seal({core:dataUrl},itemKey(id)));
+      items.push({id,at:new Date().toISOString(),day:String(day).slice(0,10),label:label(l)||'a picture',...(label(keywords)?{keywords:label(keywords)}:{}),
+        from:ALBUM_FROM.includes(from)?from:'chat'});
       const keep=Math.min(ALBUM_MAX,Math.max(1,cap|0));
-      while(items.length>keep){const old=items.shift();storage.removeItem?.(itemKey(old.id));}
+      while(items.length>keep){const old=items.shift();await storage.removeItem?.(itemKey(old.id));}
       await saveIndex(items);
       return items;
     },
-    async relabel(id,l){const items=await index();const it=items.find(i=>i.id===id);if(it){it.label=label(l)||it.label;await saveIndex(items);}return items;},
-    async remove(id){const items=(await index()).filter(i=>i.id!==id);storage.removeItem?.(itemKey(id));await saveIndex(items);return items;}
+    async relabel(id,l,keywords){const items=await index();const it=items.find(i=>i.id===id);if(it){it.label=label(l)||it.label;if(keywords!==undefined){if(label(keywords))it.keywords=label(keywords);else delete it.keywords;}await saveIndex(items);}return items;},
+    async remove(id){const items=(await index()).filter(i=>i.id!==id);await storage.removeItem?.(itemKey(id));await saveIndex(items);return items;}
   };
 }
 // A small JPEG for the album, from any picture data URL. Browser only.
@@ -158,5 +171,17 @@ export async function makeThumb(dataUrl,{max=THUMB_MAX,quality=0.7}={},doc=globa
   const k=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
   const c=doc.createElement('canvas');c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);
   c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-  return c.toDataURL('image/jpeg',quality);
+  // Busy pictures can come out large; step the quality down until it fits the gallery's limit.
+  let out=c.toDataURL('image/jpeg',quality);
+  for(const q of [0.55,0.4])if(out.length>190000)out=c.toDataURL('image/jpeg',q);
+  return out;
+}
+
+// IndexedDB as a small async key store, so the gallery doesn't crowd the rest of the House's storage.
+export function idbStore(name='house-gallery',idb=globalThis.indexedDB){
+  if(!idb)return null;
+  let db=null;
+  const open=()=>db||(db=new Promise((ok,no)=>{const r=idb.open(name,1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);}));
+  const run=(mode,fn)=>open().then(d=>new Promise((ok,no)=>{const t=d.transaction('kv',mode),st=t.objectStore('kv'),q=fn(st);t.oncomplete=()=>ok(q?.result);t.onerror=()=>no(t.error);}));
+  return {getItem:k=>run('readonly',st=>st.get(k)).then(v=>v??null),setItem:(k,v)=>run('readwrite',st=>st.put(v,k)).then(()=>{}),removeItem:k=>run('readwrite',st=>st.delete(k)).then(()=>{})};
 }

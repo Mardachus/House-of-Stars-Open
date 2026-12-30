@@ -44,7 +44,7 @@ test('the album keeps small sealed pictures with their labels, oldest out past t
   assert.ok([...records.values()].every(v=>v.startsWith('sealed:')));
   await album.remove(items[0].id);assert.equal((await album.list()).length,2);
   await assert.rejects(album.add({dataUrl:'data:text/html;base64,AAAA'}));
-  assert.equal(ALBUM_CAP,24);
+  assert.equal(ALBUM_CAP,120);
 });
 
 test('the camera opens only on your tap, never records, and only their words stay when you close it',()=>{
@@ -129,7 +129,7 @@ test('end to end: their own space, album and notebook show for anyone, a tag rew
     const reader={roomId:'my-room',list:()=>[],writings:async()=>[]};
     const ui=createChat({home,node,storage,libraryReader:()=>reader,snapshots:async()=>[],session:()=>'sess',verify:async()=>true,navigation:()=>{home.replaceChildren();return node(home,'nav','');}});
     ui.setVault(await deviceVault(btoa('S'.repeat(32))));await ui.restoreDaily();ui.open();
-    assert.ok(has('Resident’s own space'));assert.ok(has('Album · 0 pictures'));assert.ok(has('Resident’s sight notebook'));
+    assert.ok(has('Resident’s own space'));assert.ok(has('🖼 Gallery · 0 pictures'));assert.ok(has('Resident’s sight notebook'));
     assert.ok(has('None chosen yet.'),'no one else’s journals are picked for them');
     assert.equal(asked,0,'no camera until a tap');
     fill('Message','Morning!');find('Preview request').onclick();await find('Send to My server').onclick();

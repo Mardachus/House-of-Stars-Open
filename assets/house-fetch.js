@@ -22,7 +22,8 @@ export const googleInstructions=[
   'You cannot send, draft, move or delete anything in Google.'
 ].join('\n');
 export const calendarInstructions=()=>'{"tool":"calendar","query":"today"} reads '+PERSON+'’s Google Calendar, read only. Query today, tomorrow, week (the next 7 days), month (the next 30 days), or a few words to find events in the next 60 days. You cannot add, change or answer events.';
-export function instructionsFor({google=false,web='',calendar=false}={}){return [fetchInstructions(),google?googleInstructions:'',google&&calendar?calendarInstructions():'',web].filter(Boolean).join('\n');}
+export const galleryInstructions='{"tool":"gallery","query":"lighthouse fog"} searches your gallery by the names and keywords on its pictures (use "recent" for the newest). {"tool":"gallery_look","ref":"Pabcde1"} shows you one of them, if this model can see pictures.';
+export function instructionsFor({google=false,web='',calendar=false,gallery=false}={}){return [fetchInstructions(),gallery?galleryInstructions:'',google?googleInstructions:'',google&&calendar?calendarInstructions():'',web].filter(Boolean).join('\n');}
 // The window of time a calendar query asks about, in your own days.
 const zoned=ZONE?{timeZone:ZONE}:{};
 export function calendarWindow(query,now=Date.now()){
@@ -80,7 +81,8 @@ export function parseLookup(text){
     else if(tool==='gmail_read'){if(!/^M[a-z]{5}[1-9]\d{0,5}$/.test(ref))return null;}
     else if(tool==='drive_read'){if(!/^G[a-z]{5}[1-9]\d{0,5}$/.test(ref))return null;}
     else if(tool==='web_read'){if(!/^W[a-z]{5}[1-9]\d{0,5}$/.test(ref))return null;}
-    else if(['recall','gmail_search','drive_search','web_search','calendar'].includes(tool)){if(ref||!query.trim())return null;}
+    else if(tool==='gallery_look'){if(!/^P[a-z]{5}[1-9]\d{0,5}$/.test(ref)||query)return null;}
+    else if(['recall','gmail_search','drive_search','web_search','calendar','gallery'].includes(tool)){if(ref||!query.trim())return null;}
     else if(tool==='body_status'){if(ref||query)return null;}
     else if(!['list_files','search_memory','search_text'].includes(tool)||ref)return null;
     return {tool,query:query.trim(),ref,page,part};
@@ -102,7 +104,7 @@ const normal=s=>s.normalize('NFC').toLowerCase().replace(/[_-]/g,' ');
 export function createLibrary(reader,snapshots,vault,days,extra={}){
   const refs=new Map(),index=new Map();
   const prefix=Array.from(crypto.getRandomValues(new Uint8Array(5)),b=>String.fromCharCode(97+b%26)).join('');
-  const serial={D:0,C:0,F:0,S:0,J:0,M:0,G:0,W:0};
+  const serial={D:0,C:0,F:0,S:0,J:0,M:0,G:0,W:0,P:0};
   // Decrypted texts for recall snippets, this unlock only, about 12 MB at most.
   const texts=new Map();let held=0;
   async function textOf(kind,key){
@@ -179,6 +181,12 @@ export function createLibrary(reader,snapshots,vault,days,extra={}){
         return {title:tool,count:rows.length,listPage:1,more:false,
           text:rows.map(r=>register('W',r)+' '+(r.date?r.date+' · ':'')+r.where+' · '+r.title+' · '+r.snippet.slice(0,300)).join('\n')||'No results on the web for that.'};
       }
+      if(tool==='gallery'){
+        if(!extra.gallery)throw Error('The gallery is not open in this unlock.');
+        const rows=extra.gallery.search(query);
+        return {title:'gallery · '+query,count:rows.length,listPage:1,more:false,
+          text:rows.map(r=>register('P',r)+' '+r.day+' · '+r.label+(r.keywords?' · '+r.keywords:'')+(r.from==='person'?' · '+PERSON+' added it':r.from==='drawn'?' · you drew it':r.from==='watch'?' · from watching':'')).join('\n')||'No pictures match that. Try another word, or "recent".'};
+      }
       if(tool==='calendar'){
         const google=extra.google;
         if(!google?.canCalendar?.())throw Error('The calendar is not connected in this unlock. '+PERSON+' can tick Calendar in Google settings and tap Connect Google.');
@@ -238,6 +246,16 @@ export function createLibrary(reader,snapshots,vault,days,extra={}){
         text:ref+' is from an earlier unlock, so it no longer works. Fresh refs of the same kind, newest first where dated. Read one of these, or search for the one you meant:\n'+lines.join('\n')};
     }
     let parts,path='';
+    if(ref[0]==='P'){
+      if(!extra.gallery)throw Error('The gallery is not open in this unlock.');
+      if(!extra.gallery.canSee())throw Error('This model can’t see pictures, so the picture was not sent. '+PERSON+' can choose a model marked 👁.');
+      const dataUrl=await extra.gallery.picture(entry.id);valid();
+      if(!dataUrl)throw Error('That picture is no longer in the gallery.');
+      const out={title:'gallery_look '+ref,path:entry.label,text:'The picture “'+entry.label+'” ('+entry.day+') is attached to this message for you to see.',page:1,count:1};
+      // The picture rides along as an image, never as text, so it isn't written into the request.
+      Object.defineProperty(out,'picture',{value:{kind:'image',name:'gallery.jpg',dataUrl,bytes:Math.round(dataUrl.length*0.75),gallery:true},enumerable:false});
+      return out;
+    }
     if(ref[0]==='J'){
       path='Journal '+entry.day;
       parts=(entry.text+(entry.today?'\n\nTODAY: '+entry.today:'')).split(/(?<=\n)/u);

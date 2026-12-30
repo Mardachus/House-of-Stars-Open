@@ -20,7 +20,8 @@ export function routerRows(data){
     if(!free&&!(input>=0&&output>=0&&request>=0))continue;
     rows.push({id:r.id,name:text(r.name)||r.id,provider:free?'routerFree':'routerSonnet',free,
       vision:Boolean(r.architecture.input_modalities?.includes('image')&&(!free||zero(p.image??0))),
-      price:free?null:{input:input*1e6,output:output*1e6,request},context:Number.isFinite(r.context_length)?r.context_length:null});
+      price:free?null:{input:input*1e6,output:output*1e6,request},context:Number.isFinite(r.context_length)?r.context_length:null,
+      ...(r.architecture.output_modalities?.includes('image')?{draws:true}:{})});
   }
   return rows.sort((a,b)=>a.name.localeCompare(b.name));
 }

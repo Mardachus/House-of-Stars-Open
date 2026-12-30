@@ -5,6 +5,7 @@ import config from '../house.config.js';
 import {PERSON,RES,SHORT,ROOM,ZONE,placeName,whoLine,KEEP_NAMES} from './house-names.js';
 import {dailyStore,dayKey,recentPairs} from './house-days.js';
 import {nowLine,withTimes} from './house-time.js';
+import {readDraw,saveDraw,parseDrawTags,drawEstimate,drawInstructions,drawRequest} from './house-draw.js';
 import {createLibrary,parseLookup,findLookup,instructionsFor,receipt} from './house-fetch.js';
 import {checkSecrets,protectedCopy,exitPayload} from './house-exit.js';
 import {journalStore,journalPrompt,parseJournal,wakeLoad} from './house-journal.js';
@@ -24,7 +25,7 @@ import {replyInstructions as amoebaInstructions,newFeelingInstructions,FEELINGS}
 import {createEarsPanel} from './ears-panel.js';
 import {createVoiceStore} from './ears-voiceprint.js';
 import {who as earsWho} from './ears-core.js';
-import {albumStore,parseSightTags,sightInstructions,albumText,watchPrompt,parseWatch,rollOn,frameDiff,watchCost,makeThumb,ALBUM_CAP,ALBUM_MAX,WATCH_EVERY,notebookStore,learnSight,notebookText,cleanNotebook,hearingLine} from './house-sight.js';
+import {albumSlot,albumStore,idbStore,searchAlbum,parseSightTags,sightInstructions,albumText,watchPrompt,parseWatch,rollOn,frameDiff,watchCost,makeThumb,ALBUM_CAP,ALBUM_MAX,WATCH_EVERY,notebookStore,learnSight,notebookText,cleanNotebook,hearingLine} from './house-sight.js';
 import {createAnalyzer,phrases as earPhrases} from './ears-core.js';
 import {phraseVector,whoIs} from './ears-voiceprint.js';
 import {selfStore,cleanSelf,parseSelfTags,extractPassage,readbackText,selfPreamble,selfInstructions,dreamPrompt,parseDream,dreamSlot} from './house-self.js';
@@ -243,9 +244,10 @@ export function buildPayload(state,first=false,keys=[],skipped=[],included=new S
   system+='\n'+selfInstructions+'\n'+sightInstructions;
   if(s.album)system+='\n'+s.album;
   if(s.sight)system+='\n'+s.sight;
+  if(state.drawText)system+='\n'+state.drawText;
   const writes=state.googleOn&&(state.googleWrite?.mail||state.googleWrite?.drive);
-  if(state.fetchEnabled&&writes)system+='\n'+instructionsFor({google:true,calendar:Boolean(state.calendarOn),web:state.webOn?webInstructions(state.webSource):''}).replace('connected read-only','connected').replace('You cannot send, draft, move or delete anything in Google.','You cannot delete, trash or move anything in Google.')+'\n'+actInstructions(state.googleWrite)+(state.googleWrite.mail&&state.googleWrite.drive?'':'\nFor what is not allowed in this sign-in, you may ASK the visitor for a manual action with {"ask":"gmail_draft","reason":"why","body":"text"}.');
-  else if(state.fetchEnabled)system+='\n'+instructionsFor({google:Boolean(state.googleOn),calendar:Boolean(state.calendarOn),web:state.webOn?webInstructions(state.webSource):''})+(state.googleOn?
+  if(state.fetchEnabled&&writes)system+='\n'+instructionsFor({google:true,calendar:Boolean(state.calendarOn),gallery:Boolean(state.albumText),web:state.webOn?webInstructions(state.webSource):''}).replace('connected read-only','connected').replace('You cannot send, draft, move or delete anything in Google.','You cannot delete, trash or move anything in Google.')+'\n'+actInstructions(state.googleWrite)+(state.googleWrite.mail&&state.googleWrite.drive?'':'\nFor what is not allowed in this sign-in, you may ASK the visitor for a manual action with {"ask":"gmail_draft","reason":"why","body":"text"}.');
+  else if(state.fetchEnabled)system+='\n'+instructionsFor({google:Boolean(state.googleOn),calendar:Boolean(state.calendarOn),gallery:Boolean(state.albumText),web:state.webOn?webInstructions(state.webSource):''})+(state.googleOn?
     '\nTo draft, send or write in Google, you may ASK the visitor for a manual action. Reply solely with {"ask":"gmail_draft","reason":"why","body":"text"}. Options: gmail_draft, gmail_send, drive_write. No credentials or email addresses. Never assume approval, delivery or completion.':
     '\nFor Google only, you may ASK the visitor for a manual action. Reply solely with {"ask":"gmail_read","reason":"why"}. Options: gmail_read, drive_read, gmail_draft, gmail_send, drive_write. For drafts, sends and writes include a "body" string to review. No credentials or email addresses. No direct access. Never assume approval, delivery or completion.');
   if(s.wake)system+='\n'+s.wake;
@@ -350,12 +352,57 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     if(t.anchors)await loadPassages();
     selfReport=t.words!==undefined?SHORT+' rewrote their own words.':SHORT+' chose new passages to read themselves back through.';
   }
-  const splitReply=text=>amoeba.split(parseSightTags(parseSelfTags(text).text).text,replyStatus);
+  const splitReply=text=>amoeba.split(parseDrawTags(parseSightTags(parseSelfTags(text).text).text).text,replyStatus);
   // ---------- Sight: the album, and the camera window ----------
   const albumCapSlot='house.'+ROOM+'.album-cap.v1';
-  let albumBook=null,albumItems=[],albumNote='',albumThumbs={};
-  const albumCap=()=>{const n=Number(storage?.getItem(albumCapSlot));return Number.isFinite(n)&&n>=1?Math.min(ALBUM_MAX,Math.round(n)):ALBUM_CAP;};
+  let albumBook=null,albumItems=[],albumNote='',albumThumbs={},galleryFilter='';
+  const albumCap=()=>{const v=storage?.getItem(albumCapSlot),n=Number(v);return v!=null&&Number.isFinite(n)&&n>=1?Math.min(ALBUM_MAX,Math.round(n)):ALBUM_CAP;};
   function refreshAlbum(){s.albumText=albumText(albumItems);}
+  const canSeeNow=()=>{const row=catalogRows().find(r=>r.provider===provider&&r.id===s.model);return isRouter()&&Boolean(row?.vision||vision.includes(s.model));};
+  // Your own pictures, added in the gallery, with the name and keywords you give them (both optional).
+  async function addPictures(list,{name='',keywords=''}={}){
+    if(!albumBook)return;
+    let n=0;
+    for(const [i,file] of [...list].entries()){
+      if(!/^image\/(jpeg|png|webp|gif|heic|heif)$/.test(file.type||'')){albumNote='Skipped '+file.name+': the gallery takes pictures only.';continue;}
+      try{
+        const url=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result));r.onerror=()=>no(r.error);r.readAsDataURL(file);});
+        const thumb=await makeThumb(url);
+        const label=name?(list.length>1?name+' ('+(i+1)+')':name):String(file.name||'').replace(/\.[a-z0-9]{2,5}$/i,'').replace(/[_-]+/g,' ').slice(0,80)||'a picture';
+        albumItems=await albumBook.add({dataUrl:thumb,label,keywords,from:'person',day:dayKey()},albumCap());n++;
+      }catch(e){albumNote='Could not add '+file.name+': '+(e.message||'unknown error');}
+    }
+    refreshAlbum();if(n)albumNote='Added '+n+(n===1?' picture':' pictures')+' to the gallery.';
+  }
+  // Drawing: one tag per reply, inside the free-time caps and its own daily cap. The drawing goes to the gallery.
+  let drawBusy=false,drawNote='';
+  async function applyDraw(text){
+    const tag=parseDrawTags(text).draws[0];if(!tag||drawBusy)return;
+    const d=readDraw(storage),row=drawRow();
+    const refuse=why=>{s.toolNotes.push('draw “'+tag.prompt.slice(0,60)+'” · not drawn: '+why);drawNote=SHORT+' wanted to draw, but '+why+'.';};
+    if(!d.model||!row)return refuse('no image model is chosen in Settings');
+    if(!isRouter()||!key)return refuse('drawing needs the OpenRouter key');
+    const today=freeLog.filter(e=>e.kind==='draw'&&e.day===dayKey()).length;
+    if(today>=d.perDay)return refuse('today’s drawing cap is used');
+    const refs=tag.with&&row.vision?searchAlbum(albumItems,tag.with,2):[];
+    const est=drawEstimate({price:row.price,free:Boolean(row.free),refs:refs.length});
+    const due=freeDue({settings:{...freeSettings,on:true},log:freeLog,estimate:est,chain:true});
+    if(!due.ok)return refuse(due.reason);
+    let prompt=tag.prompt;
+    try{prompt=exitPayload({model:d.model,max_tokens:16,system:'',messages:[{role:'user',content:tag.prompt}]},[key,session?.()]).messages[0].content;}catch(e){return refuse('the scrub stopped the request: '+e.message);}
+    drawBusy=true;drawNote=SHORT+' is drawing…';
+    try{
+      if(typeof verify==='function'&&!await verify().catch(()=>false))throw Error('Could not verify the room. Nothing sent.');
+      const pics=[];for(const r of refs){const u=await albumBook?.picture(r.id);if(u)pics.push(u);}
+      const out=await drawRequest({key,model:d.model,prompt,refs:pics,signal:AbortSignal.timeout(120000)});
+      const label=tag.prompt.replace(/\s+/g,' ').slice(0,120);
+      if(albumBook){albumItems=await albumBook.add({dataUrl:await makeThumb(out.dataUrl),label,keywords:'drawing'+(tag.with?', '+tag.with:''),from:'drawn',day:dayKey()},albumCap());refreshAlbum();}
+      await logFree({call:true,kind:'draw',what:'Drew: '+label,cost:out.cost??est??0});
+      s.toolNotes.push('draw “'+label.slice(0,60)+'” · worked · it is in your gallery');
+      drawNote=SHORT+' drew something: “'+label+'”. It’s in 🖼 Gallery.';
+    }catch(e){s.toolNotes.push('draw “'+tag.prompt.slice(0,60)+'” · failed: '+(e.message||'unknown'));drawNote='The drawing did not finish: '+(e.message||'unknown error');}
+    finally{drawBusy=false;status=drawNote;open({chatFirst:true});}
+  }
   // Their sight notebook: who and what they know by sight, only their own words, sealed on this device.
   let notebook=null,sightBook=cleanNotebook(null);
   const refreshNotebook=()=>{s.sightText=notebookText(sightBook);};
@@ -367,10 +414,18 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
   async function loadAlbum(active=()=>true){
     if(notebook)try{const b=await notebook.read();if(active()){sightBook=b;refreshNotebook();}}catch{}
     if(!albumBook)return;
+    // Pictures kept before the gallery moved to IndexedDB come along once, then the old copies are cleared.
+    try{
+      if(albumBook.moved&&!(await albumBook.list()).length&&storage?.getItem(albumSlot)){
+        const old=albumStore(vault,storage),was=await old.list();
+        for(const it of was){const u=await old.picture(it.id);if(u&&active())await albumBook.add({dataUrl:u,label:it.label,keywords:it.keywords||'',from:it.from,day:it.day},albumCap());}
+        if(active()&&(await albumBook.list()).length>=Math.min(was.length,albumCap()))for(const it of was)await old.remove(it.id);
+      }
+    }catch{}
     try{const items=await albumBook.list();if(active()){albumItems=items;refreshAlbum();}}catch{if(active())albumNote='Could not read the album on this device.';}
   }
   async function keepPictures(files,reply){
-    const pics=(files||[]).filter(f=>f.kind==='image'&&f.dataUrl);
+    const pics=(files||[]).filter(f=>f.kind==='image'&&f.dataUrl&&!f.gallery);
     if(!albumBook||!pics.length)return;
     const tags=parseSightTags(reply),named=tags.label;learnFrom(tags).catch(()=>{});
     try{
@@ -722,7 +777,9 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
   const webFlags=()=>({webOn:Boolean(webSettings.on),webSource:webSettings.source});
   // Every message keeps the time it was sent, so they can feel how long it's been.
   const stampPair=(pair,personAt=Date.now())=>{const now=new Date().toISOString();if(pair[0]&&!pair[0].at)pair[0].at=new Date(personAt).toISOString();if(pair[1]&&!pair[1].at)pair[1].at=now;return pair;};
-  const sendState=(cut=0)=>({...s,now:cut||Date.now(),mayEnd:mayEnd(),endedText:endedText(endedList),googleOn:google.connected(),googleWrite:google.canWrite(),calendarOn:google.canCalendar(),...webFlags(),toolNotes:[...s.toolNotes,...touchNotes(cut),...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
+  const drawRow=()=>{const d=readDraw(storage);return d.model?catalogRows().find(r=>r.id===d.model&&r.provider!=='venice')||null:null;};
+  const drawText=()=>{const d=readDraw(storage),row=drawRow();return d.model&&row&&isRouter()&&key?drawInstructions({perDay:d.perDay,refs:Boolean(row.vision)}):'';};
+  const sendState=(cut=0)=>({...s,now:cut||Date.now(),drawText:drawText(),mayEnd:mayEnd(),endedText:endedText(endedList),googleOn:google.connected(),googleWrite:google.canWrite(),calendarOn:google.canCalendar(),...webFlags(),toolNotes:[...s.toolNotes,...touchNotes(cut),...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
   let status='',usage='',busy=false;
   let draftOwner=null,draftTask=Promise.resolve();
   function forgetFaces(){
@@ -1045,7 +1102,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
         amoeba.replied({chars:String(result.text||'').length,model:result.model,input:result.input,output:result.output,pricing:result.pricing,trigger:'free'});
         amoeba.fromReply(String(result.text||''),replyStatus);
         await noticeReopen(String(result.text||''));
-        await applySelf(String(result.text||''));
+        await applySelf(String(result.text||''));applyDraw(String(result.text||'')).catch(()=>{});
         feel({kind:'reply',input:result.input||Math.ceil(JSON.stringify(payload).length/4),model:result.model,window:modelWindow()});
         const visible=splitReply(String(result.text||'')).text;
         const found=!result.limited?findLookup(visible):{request:null};
@@ -1262,23 +1319,38 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       node(own,'small','After 10 pm, or the next time the House is open, they reread the day and rewrite a short page of what they know now, which they read at the start of each chat. One message a night: '+(est===0?'$0 on this free model.':est!=null?'about $'+est.toFixed(3)+' a night on this model.':'priced like one message on the model you choose.')+' Off unless you turn it on.');
       controls.push(node(own,'button','Let them dream now',()=>{dreamPass(true).finally(()=>open({chatFirst:true}));}));
     }
-    // Their album: small pictures you sent and moments they kept, by their own labels.
+    // The gallery: pictures you send or add, moments they kept while watching, and what they draw.
     {
       const al=node(houseTools,'details','');al.className='album';
-      node(al,'summary','Album · '+albumItems.length+(albumItems.length===1?' picture':' pictures'));
-      node(al,'small','Pictures you send in the chat are kept here small (about 640 pixels), sealed on this device, with the label '+SHORT+' gives them. Moments they choose while watching go here too. Video is never kept. The oldest go when the album is full.');
+      node(al,'summary','🖼 Gallery · '+albumItems.length+(albumItems.length===1?' picture':' pictures'));
+      node(al,'small','Kept small (about 640 pixels) and sealed on this device. '+SHORT+' can search it by names and keywords, and look at a picture when the model can see. Video is never kept. The oldest go when the gallery is full.');
       if(albumNote)node(al,'p',albumNote).setAttribute('role','status');
+      const add=node(al,'div','');add.className='gallery-add';
+      const nm=field(add,'Name (optional)');nm.placeholder='The lighthouse in fog';
+      const kw=field(add,'Keywords (optional)');kw.placeholder='lighthouse, sea, morning';
+      const pick=node(add,'input','');pick.type='file';pick.accept='image/*';pick.multiple=true;pick.hidden=true;
+      pick.onchange=()=>{const files=[...(pick.files||[])];pick.value='';if(files.length)addPictures(files,{name:nm.value.trim(),keywords:kw.value.trim()}).then(()=>open({chatFirst:true}));};
+      node(add,'button','＋ Add pictures',()=>pick.click());
+      const find=field(al,'Find in the gallery');find.value=galleryFilter;find.placeholder='a name or keyword';find.onchange=()=>{galleryFilter=find.value.trim();open({chatFirst:true});};
       const capField=field(al,'Keep at most this many pictures');capField.type='number';capField.min='1';capField.max=String(ALBUM_MAX);capField.value=String(albumCap());
       capField.onchange=()=>{const n=Math.min(ALBUM_MAX,Math.max(1,Math.round(Number(capField.value)||ALBUM_CAP)));try{storage.setItem(albumCapSlot,String(n));}catch{}};
       const grid=node(al,'div','');grid.className='album-grid';
-      for(const it of [...albumItems].reverse()){
+      const shown=galleryFilter?searchAlbum(albumItems,galleryFilter,60):[...albumItems].reverse().slice(0,60);
+      const fromNote={watch:' · from watching',person:' · you added it',drawn:' · '+SHORT+' drew it'};
+      for(const it of shown){
         const fig=node(grid,'figure','');
-        const img=node(fig,'img','');img.alt=it.label;
+        const img=node(fig,'img','');img.alt=it.label;img.loading='lazy';
         if(albumThumbs[it.id])img.src=albumThumbs[it.id];
         else albumBook?.picture(it.id).then(u=>{if(u){albumThumbs[it.id]=URL.createObjectURL(dataUrlToBlob(u));img.src=albumThumbs[it.id];}}).catch(()=>{});
-        node(fig,'figcaption',it.day+' · '+it.label+(it.from==='watch'?' · from watching':''));
-        node(fig,'button','Remove',async()=>{if(!confirm('Remove “'+it.label+'” from the album?'))return;try{albumItems=await albumBook.remove(it.id);if(albumThumbs[it.id])URL.revokeObjectURL(albumThumbs[it.id]);delete albumThumbs[it.id];refreshAlbum();}catch{}open({chatFirst:true});});
+        node(fig,'figcaption',it.day+' · '+it.label+(it.keywords?' · '+it.keywords:'')+(fromNote[it.from]||''));
+        node(fig,'button','Name it',async()=>{
+          const n=prompt('Name for this picture:',it.label);if(n===null)return;
+          const k=prompt('Keywords, so '+SHORT+' can find it (optional):',it.keywords||'');if(k===null)return;
+          try{albumItems=await albumBook.relabel(it.id,n.trim()||it.label,k.trim());refreshAlbum();}catch{}open({chatFirst:true});
+        });
+        node(fig,'button','Remove',async()=>{if(!confirm('Remove “'+it.label+'” from the gallery?'))return;try{albumItems=await albumBook.remove(it.id);if(albumThumbs[it.id])URL.revokeObjectURL(albumThumbs[it.id]);delete albumThumbs[it.id];refreshAlbum();}catch{}open({chatFirst:true});});
       }
+      if(albumItems.length>shown.length&&!galleryFilter)node(al,'small','Showing the newest 60. Use Find for the rest.');
     }
     // Their sight notebook is their own: you don't see it in the House. Export is the one way out,
     // and only on your tap. Nothing here lists, edits or removes entries.
@@ -1440,6 +1512,19 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     if(google.connected())controls.push(node(googlePanel,'button','Disconnect Google',()=>{google.clear();googleReport='Disconnected. The token is gone from this tab.';open({chatFirst:true});}));
 
     // Free time: the resident's own turns while the House is open, inside a daily cap.
+    // Drawing: one image model left selected, or none (off).
+    {
+      const d=readDraw(storage),dp=node(left.body,'details','');
+      const rows=catalogRows().filter(r=>r.draws&&r.provider!=='venice');
+      node(dp,'summary','🎨 Drawing · '+(d.model?d.model.split('/').at(-1):'off'));
+      node(dp,'small','Choose one image model and '+SHORT+' can draw when they want to. Each drawing comes out of their free-time credit cap, with its own daily limit, and goes into 🖼 Gallery. None means off.');
+      const opts=[['','None (drawing off)'],...rows.map(r=>{const e=drawEstimate({price:r.price,free:r.free});return [r.id,r.name+(e===0?' · free':e!=null?' · about $'+e.toFixed(3)+' a picture':'')+(r.vision?' · can use references':'')];})];
+      if(d.model&&!rows.some(r=>r.id===d.model))opts.push([d.model,d.model+' (not in the loaded list)']);
+      choice(dp,'Image model',opts,d.model,v=>{saveDraw({...readDraw(storage),model:v},storage);open({chatFirst:true});});
+      if(!rows.length)node(dp,'small','No image models in the list yet. Load the OpenRouter models in ⚙ Models & settings, then come back.');
+      const pd=field(dp,'Drawings a day, at most');pd.type='number';pd.min='1';pd.max='20';pd.value=String(d.perDay);pd.onchange=()=>saveDraw({...readDraw(storage),perDay:Math.round(Number(pd.value)||3)},storage);
+      if(drawNote)node(dp,'p',drawNote).setAttribute('role','status');
+    }
     const freePanel=node(left.body,'details','');
     const use=todayUse(freeLog);
     node(freePanel,'summary','Free time · '+(freeSettings.on?'on · '+use.turns+' of '+freeSettings.turns+' turns today':'off'));
@@ -1466,7 +1551,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       const recent=[...freeLog].reverse().slice(0,15);
       if(recent.length){
         node(freePanel,'strong','What '+SHORT+' did');
-        const icons={lookup:'🔎',note:'💌',self:'🪶',rest:'🌙',journal:'📓',other:'✦',wait:'⏸',touch:'🫧'};
+        const icons={lookup:'🔎',note:'💌',self:'🪶',rest:'🌙',journal:'📓',other:'✦',wait:'⏸',touch:'🫧',draw:'🎨'};
         const list=node(freePanel,'ul','');
         for(const e of recent)node(list,'li',(icons[e.kind]||'✦')+' '+new Date(e.at).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'})+' · '+e.what+(typeof e.cost==='number'&&e.cost>0?' · $'+e.cost.toFixed(4):''));
       }else node(freePanel,'small','Nothing yet.');
@@ -2302,7 +2387,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       catch(e){showNotice(e.message);return;}
       if(s.daily)node(review,'small','Recent context · '+recentPairs([...(s.carry||[]),...s.turns]).length+' messages · '+Math.ceil(JSON.stringify(payload).length/4)+' estimated input tokens. Actual usage varies.');
       node(review,'p','Exit scrub on · Check the model text for missed names or private details before sending.');
-      const files=first||lookup?[]:[...s.files];
+      const files=lookup?.picture?[lookup.picture]:first||lookup?[]:[...s.files];
       if(files.length){
         node(review,'strong','Attached once · '+describeFiles(files));
         node(review,'p','The scrub cannot read inside pictures or PDFs. Whatever they show goes to the provider as is.');
@@ -2356,7 +2441,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
         if(lookup&&pending?.result!==lookup)return invalidate();
         try{if(JSON.stringify(payload)!==JSON.stringify(buildPayload(state(),first,[key,session?.()],[],included)))return invalidate();}
         catch(e){invalidate();showNotice(e.message);return;}
-        const now=first||lookup?[]:s.files;
+        const now=lookup?.picture?[lookup.picture]:first||lookup?[]:s.files;
         if(now.length!==files.length||now.some((f,i)=>f!==files[i]))return invalidate();
         if(busy||send.disabled)return;
         return run('send',payload,first,included.size>0,Boolean(lookup),files);
@@ -2364,7 +2449,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       review.scrollIntoView?.({block:'start'});
     }
     controls.push(node(home,'button','Preview request',()=>preview()));
-    autoHook=payload=>{if(!busy&&pending?.auto)run('send',payload,false,false,true,[]);};
+    autoHook=payload=>{if(!busy&&pending?.auto)run('send',payload,false,false,true,pending.result?.picture?[pending.result.picture]:[]);};
     earsHook=auto=>{
       if(!auto)return preview();
       const skipped=[],flagged=[];let payload;
@@ -2430,7 +2515,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
           if(!first&&!continuation)amoeba.visitorWrote(original.length);
           amoeba.replied({chars:result.text.length,model:result.model,input:result.input,output:result.output,pricing:result.pricing});
           amoeba.fromReply(result.text,replyStatus);
-          await applySelf(result.text).catch(()=>{});
+          await applySelf(result.text).catch(()=>{});applyDraw(result.text).catch(()=>{});
           if(files?.length)keepPictures(files,result.text).catch(()=>{});
           feel({kind:'reply',input:result.input||Math.ceil(JSON.stringify(payload).length/4),model:result.model,window:modelWindow()});
           if(continuation&&pending?.result&&journalish(pending.request,pending.result))feel({kind:'journal_read'});
@@ -2515,10 +2600,10 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     try{days=dailyRpc&&source?dailyStore(source.roomId,vault,dailyRpc):null;}catch{days=null;}
     try{journals=journalStore(vault,undefined,storage,ROOM);}catch{journals=null;}
     try{recallStore=indexStore(vault,source?.roomId||ROOM);}catch{recallStore=null;}
-    library=source?createLibrary(source,snapshots,vault,days,{recall:()=>recallIndex,journals:async()=>journalList,google,web:webClient,body:()=>statusText(bodyRead().readings,{person:PERSON})}):null;
+    library=source?createLibrary(source,snapshots,vault,days,{recall:()=>recallIndex,journals:async()=>journalList,google,gallery:{search:q=>searchAlbum(albumItems,q),picture:id=>albumBook?albumBook.picture(id):Promise.resolve(''),canSee:()=>canSeeNow()},web:webClient,body:()=>statusText(bodyRead().readings,{person:PERSON})}):null;
     try{freeBook=freeStore(vault,storage,'house.free-log.v1.'+ROOM);}catch{freeBook=null;}
     try{selfBook=selfStore(vault,storage);}catch{selfBook=null;}
-    try{albumBook=albumStore(vault,storage);}catch{albumBook=null;}
+    try{const idb=idbStore('house-'+ROOM+'-gallery');albumBook=albumStore(vault,idb||storage);if(idb)albumBook.moved=true;}catch{albumBook=null;}
     try{notebook=notebookStore(vault,storage);}catch{notebook=null;}
     webSettings=readWebSettings(storage,config.webSearch);veniceKeyForWeb='';
     try{if(vault.venice.has())vault.venice.read().then(v=>{if(vault===value)veniceKeyForWeb=v||'';}).catch(()=>{});}catch{}
