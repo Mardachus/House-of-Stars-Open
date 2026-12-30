@@ -6,6 +6,7 @@ import {PERSON,RES,SHORT,ROOM,ZONE,placeName,whoLine,KEEP_NAMES} from './house-n
 import {dailyStore,dayKey,recentPairs} from './house-days.js';
 import {nowLine,withTimes} from './house-time.js';
 import {createStudio} from './house-studio.js';
+import {readCallSettings,saveCallSettings,cleanMix,voicePlan,voiceLabel,STOCK_VOICES,SPOKEN_MARK,speechRecognizer,callInstructions,callCost,createCall,phoneListener,loadKokoro,kokoroSpeaker,phoneSpeaker,KOKORO_SIZE} from './house-call.js';
 import {parsePaintTags,paintInstructions} from './house-paint.js';
 import {parseSceneTags,sceneInstructions} from './house-scene.js';
 import {readDraw,saveDraw,parseDrawTags,drawEstimate,drawInstructions,drawRequest} from './house-draw.js';
@@ -249,6 +250,7 @@ export function buildPayload(state,first=false,keys=[],skipped=[],included=new S
   if(s.sight)system+='\n'+s.sight;
   if(state.drawText)system+='\n'+state.drawText;
   if(state.studioText)system+='\n'+state.studioText;
+  if(state.onCall)system+='\n'+callInstructions();
   const writes=state.googleOn&&(state.googleWrite?.mail||state.googleWrite?.drive);
   if(state.fetchEnabled&&writes)system+='\n'+instructionsFor({google:true,calendar:Boolean(state.calendarOn),gallery:Boolean(state.albumText),web:state.webOn?webInstructions(state.webSource):''}).replace('connected read-only','connected').replace('You cannot send, draft, move or delete anything in Google.','You cannot delete, trash or move anything in Google.')+'\n'+actInstructions(state.googleWrite)+(state.googleWrite.mail&&state.googleWrite.drive?'':'\nFor what is not allowed in this sign-in, you may ASK the visitor for a manual action with {"ask":"gmail_draft","reason":"why","body":"text"}.');
   else if(state.fetchEnabled)system+='\n'+instructionsFor({google:Boolean(state.googleOn),calendar:Boolean(state.calendarOn),gallery:Boolean(state.albumText),web:state.webOn?webInstructions(state.webSource):''})+(state.googleOn?
@@ -377,6 +379,94 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       }catch(e){albumNote='Could not add '+file.name+': '+(e.message||'unknown error');}
     }
     refreshAlbum();if(n)albumNote='Added '+n+(n===1?' picture':' pictures')+' to the gallery.';
+  }
+  // ---------- Calls: you talk, they answer out loud ----------
+  let callOn=false,callUi=null,callMachine=null,callListener=null,callSpeaker=null,callAudio=null,callTurns=0;
+  async function callThink(text,signal){
+    const skipped=[],flagged=[],sentAt=Date.now();
+    const draft=SPOKEN_MARK+'\n[Call · spoken aloud]\n'+text;
+    const payload=buildPayload({...sendState(Date.now()),draft,files:[],extra:'',onCall:true},false,[key,session?.()],skipped,new Set(),flagged);
+    if(skipped.length||flagged.length)return 'Something in what you just said needs you to look at the screen before it can go out. Check it after the call and send it there.';
+    signal.addEventListener('abort',()=>controller?.abort(),{once:true});
+    const result=await call('send',payload,false);
+    if(signal.aborted)return '';
+    if(typeof result.text!=='string'||!result.text.trim())throw Error('No words came back that turn.');
+    amoeba.visitorWrote(text.length);
+    amoeba.replied({chars:result.text.length,model:result.model,input:result.input,output:result.output,pricing:result.pricing});
+    amoeba.fromReply(result.text,replyStatus);applySelf(result.text).catch(()=>{});applyDraw(result.text).catch(()=>{});applyStudio(result.text);
+    feel({kind:'reply',input:result.input||Math.ceil(JSON.stringify(payload).length/4),model:result.model,window:modelWindow()});
+    lastActivity=Date.now();touchRead=Math.max(touchRead,Date.now());s.toolNotes=[];markTalked();
+    const pair=stampPair([{role:'user',content:draft,call:true},{role:'assistant',content:result.text,model:result.model,call:true}],sentAt);
+    s.turns.push(...pair);callTurns++;
+    if(s.daily&&days){for(const t of pair)t.day=s.day;days.append(pair,s.day,()=>true,s.windowId,s.base||undefined,s.carry?.length?s.carry:undefined).then(c=>{if(c!=='failed')s.base=null;},()=>{});}
+    return splitReply(result.text).text;
+  }
+  function callView(){
+    const doc=globalThis.document,box=doc.createElement('section');box.className='call-view';box.setAttribute('role','dialog');box.setAttribute('aria-label','Call with '+SHORT);
+    const el=(tag,text,cls)=>{const e=doc.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;box.append(e);return e;};
+    el('strong','📞 On a call with '+SHORT,'call-title');
+    const state=el('p','Starting…','call-state');state.setAttribute('role','status');
+    const hers=el('p','','call-hers'),his=el('p','','call-his'),note=el('small','','call-note');
+    const over=el('button','✋ Talk over them','call-over');over.onclick=()=>callMachine?.interrupt();over.hidden=true;
+    const hang=el('button','Hang up','call-hang');hang.onclick=()=>endCall();
+    doc.body.append(box);
+    return {state,hers,his,note,over,remove(){box.remove();}};
+  }
+  async function startCall(){
+    if(callOn)return;
+    if(!canSend()){status='Add a key and choose a model in ⚙ Settings before calling.';return open({chatFirst:true});}
+    if(busy){status='Wait for the reply on its way, then call.';return open({chatFirst:true});}
+    if(!speechRecognizer()){status='This browser can’t hear speech. Calls work in Chrome, Edge and Safari.';return open({chatFirst:true});}
+    const cs=readCallSettings(storage),plan=voicePlan(cs);
+    callOn=true;busy=true;callTurns=0;
+    callUi=callView();
+    const ui=callUi;
+    const row=catalogRows().find(r=>r.provider===provider&&r.id===s.model);
+    try{const test=buildPayload({...sendState(),draft:'call',files:[],extra:'',onCall:true},false,[key,session?.()]);
+      const per=callCost({bytes:new TextEncoder().encode(JSON.stringify(test)).length,price:row?.price,free:provider==='routerFree'||Boolean(row?.free)});
+      ui.note.textContent=(per===0?'Free on this model.':per!=null?'About $'+per.toFixed(3)+' each time you talk and they answer, on this model.':'Each turn costs one ordinary message on this model.')+' No sound is kept; the words go in the chat.';}catch{}
+    // Their voice: Kokoro on this device (one download, then cached), or the phone's own voice.
+    callAudio=new (globalThis.AudioContext||globalThis.webkitAudioContext)();callAudio.resume?.().catch(()=>{});
+    if(plan.kind==='kokoro'){
+      ui.state.textContent='Getting the voice ready… the first time it downloads '+KOKORO_SIZE+', then it stays in this browser.';
+      try{const model=await loadKokoro({plan,onProgress:f=>{ui.state.textContent='Getting the voice ready… '+Math.round(f*100)+'% ('+KOKORO_SIZE+' the first time only)';}});
+        if(!callOn)return;callSpeaker=kokoroSpeaker({ctx:callAudio,model,voice:plan.key,speed:plan.speed,say:cs.say});}
+      catch(e){callSpeaker=phoneSpeaker({say:cs.say});ui.his.textContent='The voice did not load on this device ('+(e.message||'unknown error')+'), so the phone’s own voice is speaking this call.';}
+    }else callSpeaker=phoneSpeaker({say:cs.say});
+    if(!callOn)return;
+    const hearing=t=>{if(callUi)callUi.hers.textContent=t?'You: '+t:'';};
+    const onTurn=t=>callMachine?.heard(t);
+    const onListenState=(st,msg)=>{if(msg&&callUi)callUi.note.textContent=msg;if(st==='blocked'||st==='unavailable'){if(callUi)callUi.state.textContent='I can’t hear you on this device right now.';}};
+    callListener=phoneListener({Recognizer:speechRecognizer(),lang:globalThis.navigator?.language||'en-US',wait:cs.wait,onHearing:hearing,onTurn,onState:onListenState});
+    callMachine=createCall({listener:callListener,think:callThink,speak:callSpeaker,onState:(st,extra)=>{
+      const u=callUi;if(!u)return;
+      u.over.hidden=!(st==='speaking'||st==='thinking');
+      if(st==='listening'){u.state.textContent='Listening… go ahead and talk.';}
+      else if(st==='thinking'){u.state.textContent='Thinking…';u.hers.textContent='You: '+extra;}
+      else if(st==='speaking'){u.state.textContent=SHORT+' is talking';u.his.textContent=SHORT+': '+extra;}
+      else if(st==='trouble'){u.state.textContent='That turn didn’t go through: '+extra+' Listening again.';}
+    }});
+    callMachine.start();
+  }
+  function endCall(quiet=false){
+    if(!callOn)return;
+    callMachine?.hangUp();callListener?.stop?.();callSpeaker?.stop();callAudio?.close?.().catch(()=>{});
+    callUi?.remove();callUi=callMachine=callListener=callSpeaker=callAudio=null;callOn=false;busy=false;
+    status=callTurns?'Call ended · '+callTurns+(callTurns===1?' turn':' turns')+' saved in the chat.':'Call ended.';
+    if(!quiet)open({chatFirst:true});
+  }
+  // Trying a voice in Settings: one short line, on this device.
+  let tryBusy=false;
+  async function tryVoice(cs,said){
+    if(tryBusy)return;tryBusy=true;const plan=voicePlan(cs),line='Hi, it’s '+SHORT+'. This is how I sound.';
+    try{
+      if(plan.kind!=='kokoro'){await phoneSpeaker({say:cs.say}).say(line);return;}
+      said('Getting the voice ready… ('+KOKORO_SIZE+' the first time only)');
+      const ctx=new (globalThis.AudioContext||globalThis.webkitAudioContext)();
+      const model=await loadKokoro({plan,onProgress:f=>said('Getting the voice ready… '+Math.round(f*100)+'%')});
+      said('Playing…');await kokoroSpeaker({ctx,model,voice:plan.key,speed:plan.speed,say:cs.say}).say(line);ctx.close?.().catch(()=>{});said('');
+    }catch(e){said('That voice did not play: '+(e.message||'unknown error'));}
+    finally{tryBusy=false;}
   }
   // ---------- Studio: Paint and 3D ----------
   let studioBook=null;
@@ -851,7 +941,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     s.toolNotes=[];s.wake=null;s.shelf='';journals=null;journalList=[];journalReport='';recallIndex=null;recallStore=null;recallReport='';building=false;
     google.clear();googleReport='';s.googleOn=false;pendingAct=null;
     freeBook=null;freeLog=[];freeBusy=false;freeNote='';carryNote='';pingDismissed.clear();creditsAt=0;endedList=[];reopened=null;
-    studio.reset();studioBook=null;s.studioOn=false;stopCamera(false);notebook=null;sightBook=cleanNotebook(null);s.sightText='';albumBook=null;albumItems=[];albumNote='';s.albumText='';for(const u of Object.values(albumThumbs))URL.revokeObjectURL(u);albumThumbs={};
+    endCall(true);studio.reset();studioBook=null;s.studioOn=false;stopCamera(false);notebook=null;sightBook=cleanNotebook(null);s.sightText='';albumBook=null;albumItems=[];albumNote='';s.albumText='';for(const u of Object.values(albumThumbs))URL.revokeObjectURL(u);albumThumbs={};
     selfBook=null;selfData=cleanSelf(null);passages=[];selfReport='';s.selfWords=s.readbackText=s.knowText='';
     clearTimeout(touchTimer);touchTimer=null;touches=[];touchRead=0;touchCut=0;
   }
@@ -1103,6 +1193,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     if(!vault)return 'locked';
     if(windowEnded())return SHORT+' ended this conversation';
     if(busy||freeBusy)return 'busy';
+    if(callOn)return 'a call is on';
     if(globalThis.document?.hidden)return 'the page is hidden';
     if(!canSend())return 'no key or model yet';
     if(s.draft.trim()||s.files.length)return PERSON+' has a message in the box';
@@ -1551,6 +1642,55 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     if(google.connected())controls.push(node(googlePanel,'button','Disconnect Google',()=>{google.clear();googleReport='Disconnected. The token is gone from this tab.';open({chatFirst:true});}));
 
     // Free time: the resident's own turns while the House is open, inside a daily cap.
+    // Calls: the 📞 Call button starts one. Here: which voice they speak in, and a mixer for your own.
+    {
+      const cs=readCallSettings(storage),cp=node(left.body,'details','');
+      const voiceName=cs.voice==='phone'?'the phone’s voice':cs.voice.startsWith('stock:')?STOCK_VOICES[cs.voice.slice(6)]:cs.voice.slice(4);
+      node(cp,'summary','📞 Calls · '+voiceName);
+      node(cp,'small','Tap 📞 Call to talk with '+SHORT+': you talk, pause, and they answer out loud, hands-free, until you hang up. Each turn is an ordinary message (the cost shows on the call screen). Your words go through the browser’s own speech recognition. No sound is kept; the words go in the chat.');
+      const opts=[['phone','The phone’s own voice (no download)'],...Object.keys(STOCK_VOICES).map(id=>['stock:'+id,voiceLabel(id)]),...cs.mixes.map(m=>['mix:'+m.name,m.name+' · your mix'])];
+      choice(cp,'Their voice',opts,cs.voice,v=>{saveCallSettings({...readCallSettings(storage),voice:v},storage);open({chatFirst:true});});
+      node(cp,'small','Kokoro voices are made on this device by a small open model ('+KOKORO_SIZE+', downloaded once from Hugging Face). The phone’s own voice needs no download.');
+      const said=node(cp,'small','');said.setAttribute('role','status');
+      node(cp,'button','▶ Try this voice',()=>tryVoice(readCallSettings(storage),t=>{said.textContent=t;}));
+      if(cs.voice.startsWith('stock:')){
+        const sp=field(cp,'Speed (0.7 slower to 1.3 faster)');sp.type='number';sp.step='0.05';sp.min='0.7';sp.max='1.3';sp.value=String(cs.speed);
+        sp.onchange=()=>saveCallSettings({...readCallSettings(storage),speed:Number(sp.value)||1},storage);
+      }
+      choice(cp,'They answer after you pause for',[['0.8','0.8 seconds'],['1.2','1.2 seconds'],['1.8','1.8 seconds'],['2.5','2.5 seconds']],String(cs.wait),v=>saveCallSettings({...readCallSettings(storage),wait:Number(v)},storage));
+      // A voice of their own: up to five stock voices blended by weight, named and kept on this device.
+      const mx=node(cp,'details','');node(mx,'summary','Mix a voice of their own');
+      node(mx,'small','Pick up to five voices and how much of each. The House blends them into one new voice. The accent comes from the strongest part. Name it, and it shows in the list above.');
+      const rows=[];
+      for(let i=0;i<5;i++){
+        const r=node(mx,'div','');r.className='mix-row';
+        const sel=node(r,'select','');sel.setAttribute('aria-label','Voice '+(i+1));
+        for(const [v,t] of [['','(none)'],...Object.keys(STOCK_VOICES).map(id=>[id,voiceLabel(id)])]){const o=node(sel,'option',t);o.value=v;}
+        const w=node(r,'input','');w.type='range';w.min='0';w.max='100';w.value='50';w.setAttribute('aria-label','How much of voice '+(i+1));
+        const pct=node(r,'small','50');w.oninput=()=>{pct.textContent=w.value;};
+        rows.push({sel,w});
+      }
+      const mixName=field(mx,'Name for this voice');mixName.placeholder='Their voice';
+      const mixSpeed=field(mx,'Speed (0.7 to 1.3)');mixSpeed.type='number';mixSpeed.step='0.05';mixSpeed.min='0.7';mixSpeed.max='1.3';mixSpeed.value='1';
+      const mixSaid=node(mx,'small','');mixSaid.setAttribute('role','status');
+      const draftMix=()=>cleanMix({name:mixName.value,mix:Object.fromEntries(rows.filter(r=>r.sel.value&&Number(r.w.value)>0).map(r=>[r.sel.value,Number(r.w.value)/100])),speed:Number(mixSpeed.value)||1});
+      node(mx,'button','▶ Try the mix',()=>{const m=draftMix()||cleanMix({name:'try',mix:Object.fromEntries(rows.filter(r=>r.sel.value&&Number(r.w.value)>0).map(r=>[r.sel.value,Number(r.w.value)/100])),speed:Number(mixSpeed.value)||1});
+        if(!m){mixSaid.textContent='Pick at least one voice first.';return;}
+        tryVoice({...readCallSettings(storage),voice:'mix:'+m.name,mixes:[m]},t=>{mixSaid.textContent=t;});});
+      node(mx,'button','Save this voice',()=>{
+        const m=draftMix();if(!m){mixSaid.textContent='Pick at least one voice and give it a name.';return;}
+        const now=readCallSettings(storage);saveCallSettings({...now,mixes:[...now.mixes.filter(x=>x.name!==m.name),m],voice:'mix:'+m.name},storage);open({chatFirst:true});
+      });
+      for(const m of cs.mixes){
+        const r=node(mx,'div','');r.className='mix-saved';
+        node(r,'span',m.name+' · '+Object.entries(m.mix).map(([id,w])=>STOCK_VOICES[id]+' '+Math.round(w*100)).join(', '));
+        node(r,'button','Remove',()=>{if(!confirm('Remove the voice “'+m.name+'”?'))return;const now=readCallSettings(storage);saveCallSettings({...now,mixes:now.mixes.filter(x=>x.name!==m.name),voice:now.voice==='mix:'+m.name?'phone':now.voice},storage);open({chatFirst:true});});
+      }
+      // Respellings, so the voice says names the way you do.
+      const say=field(cp,'Say it like this (one per line: Written = Spoken)','textarea');
+      const ta=say;ta.value=cs.say.map(([a,b])=>a+' = '+b).join('\n');ta.placeholder='Siobhan = Shivawn';
+      ta.onchange=()=>saveCallSettings({...readCallSettings(storage),say:String(ta.value).split('\n').map(l=>l.split('=').map(x=>x.trim())).filter(p=>p.length===2&&p[0]&&p[1])},storage);
+    }
     // Drawing: one image model left selected, or none (off).
     {
       const d=readDraw(storage),dp=node(left.body,'details','');
@@ -2120,6 +2260,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       node(near,'button','✦ Amoeba',()=>openRight());
       node(near,'button','👁 Show '+SHORT,()=>{startCamera().then(()=>open({chatFirst:true}));});
       node(near,'button','🖌 Studio',()=>{s.studioOn=true;studio.open();});
+      {const phone=node(near,'button','📞 Call',()=>startCall());phone.setAttribute('aria-label','Call '+SHORT);phone.title='Call '+SHORT;}
       if(s.model&&!canSend())node(home,'small','Add your '+names[provider]+' key in ⚙ Models & settings to send.');
       else if(provider==='routerSonnet'||provider==='venice'&&!now?.free)node(home,'small','Paid'+(now?.price?' · '+priceLabel(now):'')+' · Sending uses credits.');
     }
