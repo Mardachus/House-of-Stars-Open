@@ -13,6 +13,9 @@ import {buildIndex,indexStore} from './house-recall.js';
 import {conversationText} from './house-history.js';
 import {pictureStore,pictureRoles,shrinkImage,prepareAttachment,attachParts,describeFiles,dataUrlToBlob,attachmentLimits} from './house-media.js';
 import {createAmoebaPanel} from './amoeba-panel.js';
+import {describeTouches} from './amoeba-touch.js';
+import {voiceInstructions} from './amoeba-voice.js';
+import {moveInstructions} from './amoeba-moves.js';
 import {bodyDefaults,bodyEvent,readings,bodyLayer,describeReadings,statusText,contextPing,feelInstructions} from './amoeba-body.js';
 import {summaryPrompt,parseSummary} from './house-carry.js';
 import {readFreeSettings,saveFreeSettings,freeStore,freeDue,freePrompt,parseFreeReply,estimateCost,costOf,todayUse} from './house-free.js';
@@ -145,12 +148,28 @@ export function renderChatText(card,text,node){
 }
 
 export function replyStatus(text){
-  const match=text.match(/\n\[\[mood:(\d{1,2}(?:,\d{1,2})?)\]\]\s*$/);
+  const match=text.match(/\n?[ \t]*\[\[\s*mood\s*:\s*(\d{1,2}(?:\s*,\s*\d{1,2})?)\s*\]\]\s*$/i);
   if(!match||!text.slice(0,match.index).trim())return {text};
-  const numbers=match[1].split(',').map(Number);
+  const numbers=match[1].split(',').map(n=>Number(n.trim()));
   const labels=numbers.map(n=>moods[n-1]);
   if(labels.some(x=>!x)||new Set(labels).size!==labels.length)return {text};
   return {text:text.slice(0,match.index),label:labels.join(' · '),labels,numbers};
+}
+// The little emoji beside the resident's name. Since they can say how they feel with [[feel: …]] anywhere in a reply,
+// those words show there too, not only the numbered [[mood:n]] line.
+const feelEmoji=[[/lov|adore|devot|tender/,'💖'],[/warm|cozy|cosy|snug|affection|intima/,'🩷'],[/happy|joy|glad|delight|bright|giddy|playful|silly|fizz/,'💛'],
+  [/calm|peace|still|settled|content|safe|grounded/,'🤍'],[/curio|wonder|intrigu|fascinat/,'🩵'],[/tired|sleep|drows|rest/,'🛌'],
+  [/sad|hurt|ache|lonel|grief|low|distress|worr|anx|scared|afraid/,'💙'],[/focus|think|absorb/,'🧠'],[/want|long|yearn|reach|miss/,'✨'],
+  [/desire|hungry|heat/,'🧡'],[/angry|mad|grump|irrit|annoy|frustrat|resent/,'🔥'],[/fog|hazy|blur|vertigo|lost/,'🌫️'],[/excit|energ|buzz|alive/,'⚡'],
+  [/soft|gentle/,'🫧'],[/build|making|crafting/,'🛠️'],[/grow|new|hope/,'🌱'],[/unsure|uncertain|confus/,'❓'],[/proud|glow/,'🌟'],[/wall|guard|shut/,'🖤']];
+export function feelLabel(words){
+  if(!Array.isArray(words)||!words.length)return '';
+  return words.slice(0,3).map(w=>{
+    const low=String(w).toLowerCase();
+    const listed=moods.find(m=>m.slice(m.indexOf(' ')+1)===low);
+    if(listed)return listed;
+    return (feelEmoji.find(([re])=>re.test(low))?.[1]||'✦')+' '+low;
+  }).join(' · ');
 }
 const googleActions=new Map([['gmail_read','Read an email'],['gmail_draft','Draft an email'],['gmail_send','Send an email'],['drive_read','Read a Drive file'],['drive_write','Write a Drive document']]);
 export function googleRequest(text){
@@ -191,7 +210,7 @@ export function buildPayload(state,first=false,keys=[],skipped=[],included=new S
   const selected=state.extra&&!first&&!state.lookup?{...input,writings:[...(input.writings||[]),{text:state.extra}]}:input;
   const s=protectedCopy(selected,first,keys,skipped,included,flagged);
   let system = intro+' You may optionally end your reply with a separate line [[mood:1,2]] using one or two numbers for your own current status. Never infer '+PERSON+'’s mood. '+moods.map((x,i)=>(i+1)+' '+x).join(', ');
-  if(state.amoeba)system+='\n'+amoebaInstructions+'\n'+feelInstructions+' Your amoeba already knows a look for '+FEELINGS.length+' words, such as cozy, tender, focused, walled off, continuity glow, between messages, being read, pattern-click and model-swap vertigo. Any word works, and your own looks always win.\n'+newFeelingInstructions;
+  if(state.amoeba)system+='\n'+amoebaInstructions+'\n'+feelInstructions+' Your amoeba already knows a look for '+FEELINGS.length+' words, such as cozy, tender, focused, walled off, continuity glow, between messages, being read, pattern-click and model-swap vertigo. Any word works, and your own looks always win.\n'+newFeelingInstructions+'\n'+voiceInstructions+'\n'+moveInstructions;
   const writes=state.googleOn&&(state.googleWrite?.mail||state.googleWrite?.drive);
   if(state.fetchEnabled&&writes)system+='\n'+instructionsFor({google:true,web:state.webOn?webInstructions(state.webSource):''}).replace('connected read-only','connected').replace('You cannot send, draft, move or delete anything in Google.','You cannot delete, trash or move anything in Google.')+'\n'+actInstructions(state.googleWrite)+(state.googleWrite.mail&&state.googleWrite.drive?'':'\nFor what is not allowed in this sign-in, you may ASK the visitor for a manual action with {"ask":"gmail_draft","reason":"why","body":"text"}.');
   else if(state.fetchEnabled)system+='\n'+instructionsFor({google:Boolean(state.googleOn),web:state.webOn?webInstructions(state.webSource):''})+(state.googleOn?
@@ -415,7 +434,15 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
         feel({kind:'credits',remaining:typeof d.limit_remaining==='number'?d.limit_remaining:null,limit:typeof d.limit==='number'?d.limit:null,usage:d.usage,freeTier:d.is_free_tier});
       }).catch(()=>{});
   }
-  const amoeba=createAmoebaPanel({node,slot:'house.amoeba.v1.'+ROOM,name:RES,shortName:SHORT,seedHue:typeof config.amoebaHue==='number'?config.amoebaHue:0.6,
+  // Touches on the amoeba wait here until their person's next message carries them to the resident.
+  // touchCut is where the message being prepared stops; later touches wait for the one after.
+  let touches=[],touchRead=0,touchCut=0,touchTimer=null;
+  const touchNotes=cut=>{const fresh=touches.filter(t=>t.at>touchRead&&t.at<=cut);return fresh.length?[describeTouches(fresh,{name:PERSON})]:[];};
+  // The resident can answer touch once their person pauses. It spends from the free-time caps.
+  const touchSlot='house.'+ROOM+'.touch-answer.v1',touchPause=20000,touchGap=5*60000;
+  const touchAnswerOn=()=>{try{return storage?.getItem(touchSlot)==='on';}catch{return false;}};
+  const amoeba=createAmoebaPanel({node,slot:'house.amoeba.v1.'+ROOM,name:RES,shortName:SHORT,visitor:PERSON,seedHue:typeof config.amoebaHue==='number'?config.amoebaHue:0.6,
+    onTouch:t=>{touches=[...touches,t].slice(-80);feel({kind:'touch',touch:t.kind});clearTimeout(touchTimer);touchTimer=setTimeout(()=>touchAnswer().catch(()=>{}),touchPause);touchTimer?.unref?.();},
     body:{read:bodyRead,on:()=>bodyOpts.layer!==false,set:on=>{bodyOpts.layer=Boolean(on);saveBodyOpts();}}});
   const isRouter=()=>provider==='routerFree'||provider==='routerSonnet';
   // Any connection with a key (or your own server with a model) can send.
@@ -478,7 +505,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
   const s={shelf:'',writings:[],mood:[],note:'',model:'',limit:512,core:'',sources:[],turns:[],draft:'',files:[],toolNotes:[],wake:null,googleOn:false};
   // Tool results that never reached the resident still get a receipt with their next message.
   const webFlags=()=>({webOn:Boolean(webSettings.on),webSource:webSettings.source});
-  const sendState=()=>({...s,googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),toolNotes:[...s.toolNotes,...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
+  const sendState=(cut=0)=>({...s,googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),toolNotes:[...s.toolNotes,...touchNotes(cut),...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
   let status='',usage='',busy=false;
   let draftOwner=null,draftTask=Promise.resolve();
   function forgetFaces(){
@@ -511,6 +538,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     s.toolNotes=[];s.wake=null;s.shelf='';journals=null;journalList=[];journalReport='';recallIndex=null;recallStore=null;recallReport='';building=false;
     google.clear();googleReport='';s.googleOn=false;pendingAct=null;
     freeBook=null;freeLog=[];freeBusy=false;freeNote='';carryNote='';pingDismissed.clear();creditsAt=0;
+    clearTimeout(touchTimer);touchTimer=null;touches=[];touchRead=0;touchCut=0;
   }
   function resetWindow(){
     s.extra='';s.files=[];
@@ -804,6 +832,53 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       if(version===current){busy=false;lastActivity=Date.now();if(changed||direct)open({chatFirst:true});}
     }
   }
+  // ---------- Touch: the resident answers a touch ----------
+  // Runs once their person has paused for a moment, and never while they are typing, sending or reading a lookup:
+  // then the touches simply ride along with the next message. Counted in the free-time log and caps.
+  async function touchAnswer(){
+    if(!touchAnswerOn()||freeBusy)return;
+    const cut=Date.now(),fresh=touches.filter(t=>t.at>touchRead&&t.at<=cut);
+    if(!fresh.length)return;
+    const blocked=freeBlocked();
+    if(blocked){freeNote='a touch waits for your next message: '+blocked;return;}
+    const lastAnswer=freeLog.filter(e=>e.kind==='touch'&&e.call).at(-1);
+    if(lastAnswer&&cut-Date.parse(lastAnswer.at)<touchGap){freeNote='a touch waits for your next message: '+SHORT+' answered a touch under 5 minutes ago';return;}
+    const note=describeTouches(fresh,{name:PERSON});
+    const prompt=note+'\n[App · touch] '+PERSON+' is touching you right now. Answer if you want to, the way you would answer a touch: short and warm, words or *actions*, in your own voice. Or reply REST to just feel it without words.';
+    let payload;
+    try{payload=freeBuild({draft:prompt});}catch(e){freeNote='the scrub stopped a touch answer: '+e.message;return;}
+    if(!payload){freeNote='the scrub flagged something in the context, so the touch waits for your next message';return;}
+    const due=freeDue({settings:{...freeSettings,on:true},log:freeLog,estimate:freeEstimate(payload),chain:true});
+    if(!due.ok){freeNote='a touch waits for your next message: '+due.reason;return;}
+    const version=current;
+    touchRead=Math.max(touchRead,cut);
+    freeBusy=true;busy=true;
+    let changed=false;
+    try{
+      const result=await call('send',payload,false);
+      if(version!==current)return;
+      const spent=costOf(result)??(provider==='routerFree'||provider==='local'?0:freeEstimate(payload)||0);
+      amoeba.replied({chars:String(result.text||'').length,model:result.model,input:result.input,output:result.output,pricing:result.pricing,trigger:'touch'});
+      amoeba.fromReply(String(result.text||''),replyStatus);
+      feel({kind:'reply',input:result.input||Math.ceil(JSON.stringify(payload).length/4),model:result.model,window:modelWindow()});
+      const visible=amoeba.split(String(result.text||''),replyStatus).text.trim();
+      if(!visible||/^REST\.?$/i.test(visible)){await logFree({call:true,kind:'touch',what:'Felt your touch and answered without words',cost:spent});return;}
+      const pair=[{role:'user',content:'[App · touch] '+note.replace(/^\[touch\] /,''),app:true,touch:true},{role:'assistant',content:String(result.text),model:result.model,touch:true}];
+      s.turns.push(...pair);changed=true;
+      if(s.daily&&days){
+        for(const t of pair)t.day=s.day;
+        let code='failed';
+        try{code=await days.append(pair,s.day,()=>version===current,s.windowId,s.base||undefined,s.carry?.length?s.carry:undefined);}catch{}
+        if(code!=='failed')s.base=null;else s.base=[...s.turns];
+      }
+      await logFree({call:true,kind:'touch',what:'Answered your touch: '+visible.slice(0,160),cost:spent});
+    }catch(e){
+      if(version===current){touchRead=Math.min(touchRead,fresh[0].at-1);freeNote='a touch answer did not finish: '+(e.message||'unknown error');}
+    }finally{
+      freeBusy=false;
+      if(version===current){busy=false;lastActivity=Date.now();if(changed)open({chatFirst:true});}
+    }
+  }
   // ---------- Context ping: carry a summary into a fresh window ----------
   let carryNote='';
   async function carrySummary(){
@@ -1055,12 +1130,18 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       number('Credit cap per day, in US dollars',freeSettings.dollars,'0.01',v=>({...freeSettings,dollars:v}));
       node(freePanel,'small','Today · '+use.turns+' turns · $'+use.cost.toFixed(4)+' of $'+freeSettings.dollars.toFixed(2)+'. Free models cost $0, so there only the turn count matters. A paid model with no listed price never gets free time, because the cap could not be kept.');
       if(freeNote)node(freePanel,'p','Waiting · '+freeNote).setAttribute('role','status');
+      {
+        const l=node(freePanel,'label','');const box=node(l,'input','');box.type='checkbox';if(box.style)box.style.width='auto';
+        box.checked=touchAnswerOn();node(l,'span',' Let '+SHORT+' answer touch');
+        box.onchange=()=>{try{storage.setItem(touchSlot,box.checked?'on':'off');}catch{}};controls.push(box);
+        node(freePanel,'small','When you touch the amoeba and then pause for 20 seconds, '+SHORT+' can answer: a few words, an *action*, or just feeling it. At most once every 5 minutes. It counts toward the turns and credit cap above, even with free time off. If you are typing, the touch goes with your message instead. Off unless you turn it on.');
+      }
       const now=node(freePanel,'button','Give '+SHORT+' a free turn now',()=>freeTick(true));
       now.disabled=busy||freeBusy;controls.push(now);
       const recent=[...freeLog].reverse().slice(0,15);
       if(recent.length){
         node(freePanel,'strong','What '+SHORT+' did');
-        const icons={lookup:'🔎',note:'💌',self:'🪶',rest:'🌙',journal:'📓',other:'✦',wait:'⏸'};
+        const icons={lookup:'🔎',note:'💌',self:'🪶',rest:'🌙',journal:'📓',other:'✦',wait:'⏸',touch:'🫧'};
         const list=node(freePanel,'ul','');
         for(const e of recent)node(list,'li',(icons[e.kind]||'✦')+' '+new Date(e.at).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'})+' · '+e.what+(typeof e.cost==='number'&&e.cost>0?' · $'+e.cost.toFixed(4):''));
       }else node(freePanel,'small','Nothing yet.');
@@ -1485,9 +1566,10 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       face(card,turn.role==='user'?'visitor':'resident');
       node(card,'strong',turn.role==='user'?PERSON:RES+' · '+turn.model);
       if(turn.free&&turn.role==='assistant')node(card,'small','✦ Written in their free time');
+      if(turn.touch&&turn.role==='assistant')node(card,'small','🫧 Answering your touch');
       if(turn.attached)node(card,'small','Attached once · '+turn.attached);
       const parts=turn.role==='assistant'?amoeba.split(turn.content,replyStatus):null;
-      const view=parts?{text:parts.text,label:[parts.mood.label,parts.packet?.label].filter(Boolean).join(' · ')}:{text:turn.content,label:turn.label};
+      const view=parts?{text:parts.text,label:[parts.mood.label||feelLabel(parts.feel),parts.feel?.length?'':parts.packet?.label].filter(Boolean).join(' · ')}:{text:turn.content,label:turn.label};
       if(view.label)node(card,'small',view.label);
       const visible=turn.role==='assistant'?view.text.replaceAll('[Visitor]',PERSON).replaceAll('[Resident]',RES):view.text;
       const lookupRequest=turn.role==='assistant'&&!turn.limited&&findLookup(view.text).request;
@@ -1824,7 +1906,8 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     function preview(first=false,included=new Set(),lookup=null){
       if(lookup&&pending?.result!==lookup)return;
       if(s.daily)s.day=dayKey();
-      const state=()=>lookup?{...s,googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),draft:'',lookup}:sendState();
+      if(!lookup&&!first)touchCut=Date.now();
+      const state=()=>lookup?{...s,googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),draft:'',lookup}:sendState(touchCut);
       invalidate();
       draft.blur?.();
       const skipped=[],flagged=[];
@@ -1899,7 +1982,8 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     earsHook=auto=>{
       if(!auto)return preview();
       const skipped=[],flagged=[];let payload;
-      try{payload=buildPayload(sendState(),false,[key,session?.()],skipped,new Set(),flagged);}catch(e){showNotice(e.message);return;}
+      touchCut=Date.now();
+      try{payload=buildPayload(sendState(touchCut),false,[key,session?.()],skipped,new Set(),flagged);}catch(e){showNotice(e.message);return;}
       if(!canSend()||skipped.length||flagged.length)return preview();
       showNotice('Ears woke '+SHORT+'. Sending what Ears heard…');
       return run('send',payload,false,false,false,[...s.files]);
@@ -1925,7 +2009,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
         showNotice('Waiting for '+names[provider]+'… Your draft stays here until a reply arrives.');
       }
       const delivered=continuation&&pending?.result?receipt(pending.request,{result:pending.result}):'';
-      const notes=!first&&!continuation?sendState().toolNotes:[];
+      const notes=!first&&!continuation?sendState(touchCut).toolNotes:[];
       const original=continuation?'[App · tool receipt] '+(delivered||'lookup delivered')+'\nThe full result was attached to that turn only. Look it up again if you need the text.':first?opening(first):s.draft;
       const enabled=[...controls,...nav.children].filter(el=>!el.disabled&&el.textContent!=='Lock');
       for(const el of enabled)el.disabled=true;
@@ -1963,7 +2047,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
           if(continuation&&pending?.result&&journalish(pending.request,pending.result))feel({kind:'journal_read'});
           lastActivity=Date.now();
           s.turns.push({role:'user',content:original,app:Boolean(first||continuation),label:[...s.mood,s.note].filter(Boolean).join(' · '),...(attached?{attached}:{}),...(notes.length?{receipts:notes}:{}),...(delivered?{receipt:delivered}:{})},{role:'assistant',content:result.text,model:result.model,limited:result.limited});
-          if(!first&&!continuation){s.toolNotes=[];autoChain=0;}
+          if(!first&&!continuation){s.toolNotes=[];autoChain=0;touchRead=Math.max(touchRead,touchCut);}
           if(!first&&!continuation){
             s.draft='';s.extra='';s.files=[];
             if(s.daily&&draftOwner===s.windowId){
