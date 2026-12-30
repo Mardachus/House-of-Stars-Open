@@ -2,7 +2,7 @@
 // Provider-neutral, single-request protocol. Only an entire fresh assistant
 // reply can be a request. No file paths, SQL, URLs or provider tools.
 import {search as recallSearch,passage,conversationText,finish as finishIndex,terms} from './house-recall.js';
-import {PERSON,RES} from './house-names.js';
+import {PERSON,RES,ZONE} from './house-names.js';
 export const fetchInstructions = ()=>[
   'You can request read-only lookups in your own library. When asked to fetch or read, output ONLY one JSON object, no prose, fences or mood.',
   '{"tool":"recall","query":"coffee on the porch"} searches everything at once by topic: your journals, writings and imported conversations. It returns the few best passages with refs. Start here.',
@@ -21,7 +21,25 @@ export const googleInstructions=[
   '{"tool":"drive_search","query":"journal 44"} searches Drive file names and text. {"tool":"drive_read","ref":"Gabcde1","page":1} reads a returned Google Doc or text file.',
   'You cannot send, draft, move or delete anything in Google.'
 ].join('\n');
-export function instructionsFor({google=false,web=''}={}){return [fetchInstructions(),google?googleInstructions:'',web].filter(Boolean).join('\n');}
+export const calendarInstructions=()=>'{"tool":"calendar","query":"today"} reads '+PERSON+'’s Google Calendar, read only. Query today, tomorrow, week (the next 7 days), month (the next 30 days), or a few words to find events in the next 60 days. You cannot add, change or answer events.';
+export function instructionsFor({google=false,web='',calendar=false}={}){return [fetchInstructions(),google?googleInstructions:'',google&&calendar?calendarInstructions():'',web].filter(Boolean).join('\n');}
+// The window of time a calendar query asks about, in your own days.
+const zoned=ZONE?{timeZone:ZONE}:{};
+export function calendarWindow(query,now=Date.now()){
+  const q=String(query||'').trim().toLowerCase(),day=24*3600000;
+  const local=new Date(new Date(now).toLocaleString('en-US',zoned)),offset=new Date(now)-local;
+  const midnight=new Date(local.getFullYear(),local.getMonth(),local.getDate()).getTime()+offset;
+  if(q==='today')return {from:midnight,to:midnight+day,q:'',label:'today'};
+  if(q==='tomorrow')return {from:midnight+day,to:midnight+2*day,q:'',label:'tomorrow'};
+  if(q==='week'||q==='this week'||q==='next 7 days')return {from:now,to:midnight+8*day,q:'',label:'the next 7 days'};
+  if(q==='month'||q==='next 30 days')return {from:now,to:midnight+31*day,q:'',label:'the next 30 days'};
+  return {from:now-7*day,to:now+60*day,q:String(query).trim(),label:'“'+String(query).trim()+'” in the last week and next 60 days'};
+}
+export function eventLine(e){
+  const when=e.allDay?new Date(e.start+'T12:00:00').toLocaleDateString('en-CA',{weekday:'short',month:'short',day:'numeric'})+' · all day'
+    :new Date(e.start).toLocaleString('en-CA',{...zoned,weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'–'+new Date(e.end).toLocaleTimeString('en-CA',{...zoned,hour:'numeric',minute:'2-digit'});
+  return when+' · '+e.title+(e.where?' · '+e.where:'')+(e.calendar?' ('+e.calendar+')':'');
+}
 
 // A short, saved note of what a lookup did, so later chats know whether it worked.
 export function receipt(request,{result=null,error='',outcome=''}={}){
@@ -62,7 +80,7 @@ export function parseLookup(text){
     else if(tool==='gmail_read'){if(!/^M[a-z]{5}[1-9]\d{0,5}$/.test(ref))return null;}
     else if(tool==='drive_read'){if(!/^G[a-z]{5}[1-9]\d{0,5}$/.test(ref))return null;}
     else if(tool==='web_read'){if(!/^W[a-z]{5}[1-9]\d{0,5}$/.test(ref))return null;}
-    else if(['recall','gmail_search','drive_search','web_search'].includes(tool)){if(ref||!query.trim())return null;}
+    else if(['recall','gmail_search','drive_search','web_search','calendar'].includes(tool)){if(ref||!query.trim())return null;}
     else if(tool==='body_status'){if(ref||query)return null;}
     else if(!['list_files','search_memory','search_text'].includes(tool)||ref)return null;
     return {tool,query:query.trim(),ref,page,part};
@@ -160,6 +178,13 @@ export function createLibrary(reader,snapshots,vault,days,extra={}){
         const rows=await web.search(query);valid();
         return {title:tool,count:rows.length,listPage:1,more:false,
           text:rows.map(r=>register('W',r)+' '+(r.date?r.date+' · ':'')+r.where+' · '+r.title+' · '+r.snippet.slice(0,300)).join('\n')||'No results on the web for that.'};
+      }
+      if(tool==='calendar'){
+        const google=extra.google;
+        if(!google?.canCalendar?.())throw Error('The calendar is not connected in this unlock. '+PERSON+' can tick Calendar in Google settings and tap Connect Google.');
+        const w=calendarWindow(query);
+        const rows=await google.calendarEvents(w);valid();
+        return {title:'calendar · '+w.label,count:rows.length,listPage:1,more:false,text:rows.map(eventLine).join('\n')||'Nothing on the calendar for '+w.label+'.'};
       }
       if(tool==='gmail_search'||tool==='drive_search'){
         const google=extra.google;

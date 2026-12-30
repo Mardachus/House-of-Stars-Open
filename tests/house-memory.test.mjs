@@ -87,12 +87,12 @@ test('a failed fetch reaches Resident with the next message and stays in the sav
     fill('Message','Did that work?');find('Preview request').onclick();await find('Send to Venice').onclick();
     const last=requests.at(-1).messages.at(-1).content;
     assert.match(last,/^\[App · tool receipts since your last reply: list_files "journal" · failed: fixture offline\]/);
-    assert.match(last,/Did that work\?$/);
+    assert.match(noNow(last),/Did that work\?$/);
     assert.ok(home.all().some(el=>String(el.textContent).startsWith('🔧 Tool · list_files "journal" · failed')));
     fill('Message','And now?');find('Preview request').onclick();await find('Send to Venice').onclick();
     const again=requests.at(-1).messages;
     assert.match(again.at(-3).content,/\[App · tool receipts: list_files "journal" · failed: fixture offline\]\nDid that work\?/);
-    assert.equal(again.at(-1).content,'And now?');
+    assert.equal(noNow(again.at(-1).content),'And now?');
   }finally{globalThis.fetch=orig;}
 });
 class Map2{#m=new Map();getItem(k){return this.#m.has(k)?this.#m.get(k):null;}setItem(k,v){this.#m.set(k,String(v));}removeItem(k){this.#m.delete(k);}get length(){return this.#m.size;}key(i){return [...this.#m.keys()][i]??null;}}
@@ -207,6 +207,7 @@ test('the House page lets the browser reach Google read APIs and the journal tab
 });
 
 import {mask} from '../assets/house-exit.js';
+const noNow=t=>String(t).replace(/\n\n\[App · now\][^\n]*$/,'');
 test('the scrub keeps lookup refs and dates whole, and still hides phone numbers',()=>{
   assert.equal(mask('Csrugt1 2025-03-13 Coffee on the porch'),'Csrugt1 2025-03-13 Coffee on the porch');
   assert.equal(mask('Jabcde12 2026-12-23 · I sound like me'),'Jabcde12 2026-12-23 · I sound like me');

@@ -5,6 +5,7 @@ import {serverBase,cspAllows,localRequest,localModels,veniceRequest,stripThinkin
 import {createWeb,readWebSettings,saveWebSettings,webUse,countSearch,capEstimate,outgoingQuery} from '../assets/house-web.js';
 import {createChat,deviceVault} from '../assets/house-chat.js';
 import {parseLookup} from '../assets/house-fetch.js';
+const noNow=t=>String(t).replace(/\n\n\[App · now\][^\n]*$/,'');
 
 const store=()=>{const m=new Map();return {m,get length(){return m.size;},key:i=>[...m.keys()][i]??null,getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,String(v)),removeItem:k=>m.delete(k)};};
 const payload={model:'qwen3',max_tokens:512,system:'sys',messages:[{role:'user',content:'Hi'}]};
@@ -117,7 +118,7 @@ test('end to end on your own server: choose it, load its models, send, and the r
     const sent=calls.find(c=>c.url.endsWith('/chat/completions'));
     assert.ok(sent,'went to your server');
     assert.equal(sent.opts.headers.Authorization,undefined);
-    assert.equal(JSON.parse(sent.opts.body).messages.at(-1).content,'Morning!');
+    assert.equal(noNow(JSON.parse(sent.opts.body).messages.at(-1).content),'Morning!');
     assert.ok(has('Good morning from your own machine.'));
     assert.ok(!has('[[feel'));
     assert.ok(!calls.some(c=>c.url.includes('openrouter.ai/api/v1/chat')||c.url.includes('venice.ai/api/v1/chat')),'nothing went anywhere else');

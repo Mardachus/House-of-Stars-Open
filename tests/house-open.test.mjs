@@ -8,6 +8,7 @@ import {localRoom} from '../assets/house-local.js';
 import {createChat,deviceVault,buildPayload} from '../assets/house-chat.js';
 import config from '../house.config.js';
 import {PERSON,RES} from '../assets/house-names.js';
+const noNow=t=>String(t).replace(/\n\n\[App · now\][^\n]*$/,'');
 // One copy of each module now (no cache-busting queries), so the chat sees the same scrub names.
 const setChatNames=setScrubNames;
 
@@ -108,7 +109,7 @@ test('chat uses the configured names and autosaves an exchange into the local ro
     find('Preview request').onclick();
     await find('Send to OpenRouter · Free models').onclick();
     assert.equal(requests.length,1);
-    assert.equal(requests[0].messages.at(-1).content,'Hi [Resident], it is [Visitor]');
+    assert.equal(noNow(requests[0].messages.at(-1).content),'Hi [Resident], it is [Visitor]');
     assert.equal((await room.days({op:'windows'})).length,1);
     assert.ok(home.all().some(e=>e.textContent==='Hello'));
     assert.ok(home.all().some(e=>e.textContent==='💛 grounded'),'mood shown on the reply');

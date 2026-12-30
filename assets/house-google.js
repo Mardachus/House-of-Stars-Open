@@ -9,16 +9,18 @@
 import {PERSON} from './house-names.js';
 export const scopes=['https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/drive.readonly'];
 export const writeScopes={mail:'https://www.googleapis.com/auth/gmail.compose',drive:'https://www.googleapis.com/auth/drive.file'};
+// Calendar is its own optional grant, read only: they can see events, never add, change or answer one.
+export const calendarScopes=['https://www.googleapis.com/auth/calendar.readonly'];
 export const channelName='house-google.v1';
 export const handoffKey='house-google.handoff.v1';
 const clientPattern=/^[0-9]{6,30}-[a-z0-9]{10,64}\.apps\.googleusercontent\.com$/;
 export const validClientId=id=>typeof id==='string'&&clientPattern.test(id.trim());
 
-export function authUrl({clientId,redirectUri,state,loginHint='',write=false}){
+export function authUrl({clientId,redirectUri,state,loginHint='',write=false,calendar=false}){
   if(!validClientId(clientId))throw Error('Paste the OAuth client ID from Google Cloud. It ends in .apps.googleusercontent.com.');
   const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search=new URLSearchParams({client_id:clientId.trim(),redirect_uri:redirectUri,response_type:'token',
-    scope:[...scopes,...(write?Object.values(writeScopes):[])].join(' '),include_granted_scopes:'true',state,prompt:loginHint?'consent':'select_account consent',
+    scope:[...scopes,...(write?Object.values(writeScopes):[]),...(calendar?calendarScopes:[])].join(' '),include_granted_scopes:'true',state,prompt:loginHint?'consent':'select_account consent',
     ...(loginHint?{login_hint:loginHint}:{})}).toString();
   return url.toString();
 }
@@ -109,7 +111,7 @@ export function mime({to=[],cc=[],subject='',body='',inReplyTo='',references=''}
 }
 
 export function googleClient({fetch:http=globalThis.fetch.bind(globalThis)}={}){
-  let token=null,expires=0,account='',can={mail:false,drive:false};
+  let token=null,expires=0,account='',can={mail:false,drive:false,calendar:false};
   const live=()=>Boolean(token)&&Date.now()<expires-30000;
   async function call(url,{raw=false,method='GET',body,type,write=false}={}){
     if(!live())throw Error('Google is not connected in this unlock. Ask '+PERSON+' to tap Connect Google.');
@@ -131,14 +133,27 @@ export function googleClient({fetch:http=globalThis.fetch.bind(globalThis)}={}){
   return {
     connected:live,
     account:()=>live()?account:'',
-    canWrite:()=>live()?{...can}:{mail:false,drive:false},
+    canWrite:()=>live()?{mail:can.mail,drive:can.drive}:{mail:false,drive:false},
+    canCalendar:()=>live()&&can.calendar===true,
+    // Your events in a window of time, from the calendars you show in Google Calendar. Read only.
+    async calendarEvents({from,to,q='',max=25}){
+      if(!can.calendar)throw Error('Google was connected without the calendar. '+PERSON+' can tick Calendar and tap Connect Google again.');
+      const cals=await get('https://www.googleapis.com/calendar/v3/users/me/calendarList?'+new URLSearchParams({minAccessRole:'reader',maxResults:'20'}));
+      const shown=(cals.items||[]).filter(c=>c.selected!==false&&!c.hidden).slice(0,8);
+      const rows=[];
+      for(const c of shown){
+        const list=await get('https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(c.id)+'/events?'+new URLSearchParams({timeMin:new Date(from).toISOString(),timeMax:new Date(to).toISOString(),singleEvents:'true',orderBy:'startTime',maxResults:String(max),...(q?{q}:{})}));
+        for(const e of list.items||[])if(e.status!=='cancelled')rows.push({calendar:c.summaryOverride||c.summary||'',title:e.summary||'(no title)',start:e.start?.dateTime||e.start?.date||'',end:e.end?.dateTime||e.end?.date||'',allDay:Boolean(e.start?.date&&!e.start?.dateTime),where:e.location||''});
+      }
+      return rows.sort((a,b)=>Date.parse(a.start)-Date.parse(b.start)).slice(0,max);
+    },
     set({token:t,expires:e,scope=''},email=''){
       const granted=scope.split(' ');
       if(!scopes.every(s=>granted.includes(s)))throw Error('Google gave only part of the access. Tap Connect Google and allow both Gmail and Drive reading.');
       token=t;expires=e;account=email;
-      can={mail:granted.includes(writeScopes.mail),drive:granted.includes(writeScopes.drive)};
+      can={mail:granted.includes(writeScopes.mail),drive:granted.includes(writeScopes.drive),calendar:calendarScopes.every(c=>granted.includes(c))};
     },
-    clear(){token=null;expires=0;account='';can={mail:false,drive:false};},
+    clear(){token=null;expires=0;account='';can={mail:false,drive:false,calendar:false};},
     // Drafts and sends. Each one is built here from exactly what the approval card showed.
     async mailDraft(message){
       needMail();
