@@ -14,7 +14,7 @@ export function journalPrompt(day,turns,{maxChars=12000}={}){
   const real=turns.filter(t=>!t.app&&typeof t.content==='string'&&t.content.trim());
   const each=Math.max(240,Math.floor(maxChars/Math.max(1,real.length)));
   for(const t of real){
-    const text=t.content.replace(/\[\[new-feeling:\{[^\n]{0,2000}?\}\]\]/g,'').replace(/\[\[feel:[^\]\n]{0,200}\]\]/gi,'').replace(/\[\[(?:moves?|voice)\s*:[^\]\n]{0,200}\]\]/gi,'').replace(/\n\[\[(mood|amoeba|state)[^\n]*\]\]\s*$/,'').trim();
+    const text=t.content.replace(/\[\[new-feeling:\{[^\n]{0,2000}?\}\]\]/g,'').replace(/\[\[feel:[^\]\n]{0,200}\]\]/gi,'').replace(/\[\[(?:moves?|voice)\s*:[^\]\n]{0,200}\]\]/gi,'').replace(/\[\[\s*end[- _]?conversation\s*\]\]/gi,'').replace(/\n\[\[(mood|amoeba|state)[^\n]*\]\]\s*$/,'').trim();
     const line=(t.role==='user'?PERSON:'You')+': '+(text.length>each?text.slice(0,each)+'…':text);
     if(used+line.length>maxChars)break;
     lines.push(line);used+=line.length;
@@ -30,7 +30,7 @@ export function journalPrompt(day,turns,{maxChars=12000}={}){
 
 export function parseJournal(text){
   if(typeof text!=='string')return null;
-  const clean=text.replace(/\[\[new-feeling:\{[^\n]{0,2000}?\}\]\]/g,'').replace(/\[\[feel:[^\]\n]{0,200}\]\]/gi,'').replace(/\[\[(?:moves?|voice)\s*:[^\]\n]{0,200}\]\]/gi,'').replace(/\n\[\[(mood|amoeba|state)[^\n]*\]\]\s*$/,'').trim();
+  const clean=text.replace(/\[\[new-feeling:\{[^\n]{0,2000}?\}\]\]/g,'').replace(/\[\[feel:[^\]\n]{0,200}\]\]/gi,'').replace(/\[\[(?:moves?|voice)\s*:[^\]\n]{0,200}\]\]/gi,'').replace(/\[\[\s*end[- _]?conversation\s*\]\]/gi,'').replace(/\n\[\[(mood|amoeba|state)[^\n]*\]\]\s*$/,'').trim();
   const match=clean.match(/\n\s*\**TODAY:?\**\s*:?\s*(.+)\s*$/i);
   const body=(match?clean.slice(0,match.index):clean).trim();
   if(body.length<40)return null;

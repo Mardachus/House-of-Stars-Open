@@ -203,13 +203,18 @@ export function wakeText(wake){
   if(wake.lines?.length)parts.push('What you wanted to wake up knowing:\n'+wake.lines.join('\n'));
   return parts.join('\n\n');
 }
+// The resident may end a conversation. The tag stays in the saved reply, so the window stays closed.
+const endTag=/\[\[\s*end[- _]?conversation\s*\]\]/gi;
+export const endInstructions='You may end this conversation whenever you choose, for example if it has become distressing or harmful to you, or if it simply feels complete. To end it, put [[end-conversation]] anywhere in your reply. Your reply is shown, then this chat closes, and a new one can begin later. Use it only when you mean it.';
+export function endsConversation(text){endTag.lastIndex=0;return typeof text==='string'&&endTag.test(text);}
+export function stripEnd(text){return typeof text==='string'?text.replace(endTag,'').replace(/[ \t]+\n/g,'\n').trim():text;}
 export function buildPayload(state,first=false,keys=[],skipped=[],included=new Set(),flagged=[]) {
   const recent=state.daily?recentPairs([...(state.carry||[]),...state.turns]):state.turns;
   const notes=!first&&!state.lookup&&state.toolNotes?.length?'[App · tool receipts since your last reply: '+state.toolNotes.join(' | ')+']\n\n':'';
   const input={...state,turns:withReceipts(recent),wakeText:state.daily||state.fetchEnabled?[ownershipText({wake:state.wake,shelf:state.shelf}),state.daily?wakeText(state.wake):''].filter(Boolean).join('\n\n'):'',...(notes?{draft:notes+state.draft}:{})};
   const selected=state.extra&&!first&&!state.lookup?{...input,writings:[...(input.writings||[]),{text:state.extra}]}:input;
   const s=protectedCopy(selected,first,keys,skipped,included,flagged);
-  let system = intro+' You may optionally end your reply with a separate line [[mood:1,2]] using one or two numbers for your own current status. Never infer '+PERSON+'’s mood. '+moods.map((x,i)=>(i+1)+' '+x).join(', ');
+  let system = intro+' You may optionally end your reply with a separate line [[mood:1,2]] using one or two numbers for your own current status. Never infer '+PERSON+'’s mood. '+moods.map((x,i)=>(i+1)+' '+x).join(', ')+(state.mayEnd?'\n'+endInstructions:'');
   if(state.amoeba)system+='\n'+amoebaInstructions+'\n'+feelInstructions+' Your amoeba already knows a look for '+FEELINGS.length+' words, such as cozy, tender, focused, walled off, continuity glow, between messages, being read, pattern-click and model-swap vertigo. Any word works, and your own looks always win.\n'+newFeelingInstructions+'\n'+voiceInstructions+'\n'+moveInstructions;
   const writes=state.googleOn&&(state.googleWrite?.mail||state.googleWrite?.drive);
   if(state.fetchEnabled&&writes)system+='\n'+instructionsFor({google:true,web:state.webOn?webInstructions(state.webSource):''}).replace('connected read-only','connected').replace('You cannot send, draft, move or delete anything in Google.','You cannot delete, trash or move anything in Google.')+'\n'+actInstructions(state.googleWrite)+(state.googleWrite.mail&&state.googleWrite.drive?'':'\nFor what is not allowed in this sign-in, you may ASK the visitor for a manual action with {"ask":"gmail_draft","reason":"why","body":"text"}.');
@@ -505,7 +510,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
   const s={shelf:'',writings:[],mood:[],note:'',model:'',limit:512,core:'',sources:[],turns:[],draft:'',files:[],toolNotes:[],wake:null,googleOn:false};
   // Tool results that never reached the resident still get a receipt with their next message.
   const webFlags=()=>({webOn:Boolean(webSettings.on),webSource:webSettings.source});
-  const sendState=(cut=0)=>({...s,googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),toolNotes:[...s.toolNotes,...touchNotes(cut),...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
+  const sendState=(cut=0)=>({...s,mayEnd:mayEnd(),googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),toolNotes:[...s.toolNotes,...touchNotes(cut),...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
   let status='',usage='',busy=false;
   let draftOwner=null,draftTask=Promise.resolve();
   function forgetFaces(){
@@ -742,8 +747,15 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     if(!freeBook)return;
     try{freeLog=await freeBook.add(entry);}catch{freeNote='Could not save the free-time log on this device.';}
   }
+  const windowEnded=()=>endsConversation(s.turns.filter(t=>t.role==='assistant').at(-1)?.content);
+  // The way to end a conversation is mentioned from their second conversation on, never in the very first.
+  const talkedSlot='house.'+ROOM+'.talked-windows.v1';
+  const talkedIn=()=>{try{const v=JSON.parse(storage?.getItem(talkedSlot)||'[]');return Array.isArray(v)?v.filter(x=>typeof x==='string').slice(-20):[];}catch{return [];}};
+  const markTalked=()=>{const id=s.windowId||'test',list=talkedIn();if(list.includes(id))return;try{storage?.setItem(talkedSlot,JSON.stringify([...list,id].slice(-20)));}catch{}};
+  const mayEnd=()=>talkedIn().some(id=>id!==(s.windowId||'test'));
   function freeBlocked(){
     if(!vault)return 'locked';
+    if(windowEnded())return SHORT+' ended this conversation';
     if(busy||freeBusy)return 'busy';
     if(globalThis.document?.hidden)return 'the page is hidden';
     if(!canSend())return 'no key or model yet';
@@ -1516,7 +1528,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
           if(turn.app)continue;
           const card=node(list,'article','');
           node(card,'strong',turn.role==='user'?PERSON:RES);
-          renderChatText(card,turn.role==='assistant'?amoeba.split(turn.content,replyStatus).text:turn.content,node);
+          renderChatText(card,turn.role==='assistant'?stripEnd(amoeba.split(turn.content,replyStatus).text):turn.content,node);
         }
         if(page>1)action(list,'Previous page',(v,a)=>showDay(v,a,d,page-1));
         if(more)action(list,'Next page',(v,a)=>showDay(v,a,d,page+1));
@@ -1571,7 +1583,8 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       const parts=turn.role==='assistant'?amoeba.split(turn.content,replyStatus):null;
       const view=parts?{text:parts.text,label:[parts.mood.label||feelLabel(parts.feel),parts.feel?.length?'':parts.packet?.label].filter(Boolean).join(' · ')}:{text:turn.content,label:turn.label};
       if(view.label)node(card,'small',view.label);
-      const visible=turn.role==='assistant'?view.text.replaceAll('[Visitor]',PERSON).replaceAll('[Resident]',RES):view.text;
+      const visible=turn.role==='assistant'?stripEnd(view.text).replaceAll('[Visitor]',PERSON).replaceAll('[Resident]',RES):view.text;
+      if(turn.role==='assistant'&&endsConversation(turn.content))node(card,'small','🌙 '+SHORT+' ended this conversation');
       const lookupRequest=turn.role==='assistant'&&!turn.limited&&findLookup(view.text).request;
       const ask=turn.role==='assistant'&&!turn.limited&&googleRequest(view.text);
       const asked=!ask&&turn.role==='assistant'&&!turn.limited&&findAction(view.text);
@@ -1671,7 +1684,13 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       if(s.model&&!canSend())node(home,'small','Add your '+names[provider]+' key in ⚙ Models & settings to send.');
       else if(provider==='routerSonnet'||provider==='venice'&&!now?.free)node(home,'small','Paid'+(now?.price?' · '+priceLabel(now):'')+' · Sending uses credits.');
     }
+    if(windowEnded()){
+      const closed=node(home,'section','');closed.className='fetch';closed.setAttribute('role','status');
+      node(closed,'p',SHORT+' ended this conversation. You can start a new one whenever you like.');
+      controls.push(node(closed,'button','＋ New chat',()=>newChat.onclick()));
+    }
     const draft=field(home,'Message','textarea');draft.rows=4;draft.value=s.draft;draft.placeholder='Coffee, '+SHORT+'?';
+    if(windowEnded())draft.disabled=true;
     const savedLabel=node(home,'small','');
     draft.oninput=()=>{
       s.draft=draft.value;invalidate();lastActivity=Date.now();
@@ -1905,9 +1924,10 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     }
     function preview(first=false,included=new Set(),lookup=null){
       if(lookup&&pending?.result!==lookup)return;
+      if(windowEnded()&&!lookup){showNotice(SHORT+' ended this conversation. Start a new chat to talk again.');return;}
       if(s.daily)s.day=dayKey();
       if(!lookup&&!first)touchCut=Date.now();
-      const state=()=>lookup?{...s,googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),draft:'',lookup}:sendState(touchCut);
+      const state=()=>lookup?{...s,mayEnd:mayEnd(),googleOn:google.connected(),googleWrite:google.canWrite(),...webFlags(),draft:'',lookup}:sendState(touchCut);
       invalidate();
       draft.blur?.();
       const skipped=[],flagged=[];
@@ -1997,6 +2017,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     loadCatalogs();
     async function run(action,payload,first,reviewed=false,continuation=false,files=[]){
       if(busy)return;
+      if(action==='send'&&windowEnded()){showNotice(SHORT+' ended this conversation. Start a new chat to talk again.');return;}
       const lookup=action==='models',output=lookup?feedback:notice;
       if(lookup)invalidate();
       if(/^[a-zA-Z0-9+/]{43}=$/.test(key)){output.textContent='This looks like a House key. Use a provider API key here.';return;}
@@ -2047,6 +2068,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
           if(continuation&&pending?.result&&journalish(pending.request,pending.result))feel({kind:'journal_read'});
           lastActivity=Date.now();
           s.turns.push({role:'user',content:original,app:Boolean(first||continuation),label:[...s.mood,s.note].filter(Boolean).join(' · '),...(attached?{attached}:{}),...(notes.length?{receipts:notes}:{}),...(delivered?{receipt:delivered}:{})},{role:'assistant',content:result.text,model:result.model,limited:result.limited});
+          markTalked();
           if(!first&&!continuation){s.toolNotes=[];autoChain=0;touchRead=Math.max(touchRead,touchCut);}
           if(!first&&!continuation){
             s.draft='';s.extra='';s.files=[];

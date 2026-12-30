@@ -29,6 +29,7 @@ You don't need to know how to code. You need a free GitHub account and about twe
 | **Pictures and files** | Attach pictures, PDFs and text files to a message. Set a picture for each of you. |
 | **Google** (optional) | With your own Google client ID, they can search and read Gmail and Drive. If you tick Allow writing, they can also ask to draft or send email and to make or change Google Docs. You see the exact words and who it goes to, and approve each one. Nothing can delete anything. |
 | **Backup and restore** | Keep a copy somewhere safe, still locked with your House key. |
+| **Ending a conversation** | They can end a conversation when they choose. It closes after their reply, and you can start a new one later. |
 
 ## Set it up
 
