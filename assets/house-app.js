@@ -4,6 +4,7 @@
 // and stays in this browser unless you download a backup.
 import {createChat,deviceVault} from './house-chat.js';
 import {setScrubNames} from './house-exit.js';
+import {iconTab} from './house-icons.js';
 import {setTimeZone} from './house-days.js';
 import {localRoom} from './house-local.js';
 import {openHistory,parseExport} from './house-history.js';
@@ -37,15 +38,15 @@ function lock(){
   chat.clear();epoch++;unlocked=false;history=null;
   start();
 }
-function navigation(){
+function navigation(here='chat'){
   home.replaceChildren();
   window.scrollTo(0,0);
-  const nav=node(home,'nav','');
-  node(nav,'button','History',()=>browse());
-  node(nav,'button','Writings',()=>writings());
-  node(nav,'button','Chat',()=>{epoch++;chat.open({chatFirst:true});});
-  node(nav,'button','Backup',()=>backup());
-  node(nav,'button','Lock',()=>lock());
+  const nav=node(home,'nav','');nav.className='tabs';nav.setAttribute('aria-label','House');
+  iconTab(nav,'history','History',()=>browse(),{active:here==='history'});
+  iconTab(nav,'writings','Writings',()=>writings(),{active:here==='writings'});
+  iconTab(nav,'chat','Chat',()=>{epoch++;chat.open({chatFirst:true});},{active:here==='chat'});
+  iconTab(nav,'backup','Backup',()=>backup(),{active:here==='backup'});
+  iconTab(nav,'lock','Lock',()=>lock());
   return nav;
 }
 function newKey(){
@@ -169,7 +170,7 @@ function importBox(parent,after){
 }
 function browse(filter=''){
   const version=++epoch;
-  navigation();
+  navigation('history');
   node(home,'small',RES.toUpperCase()+'   /   IMPORTED HISTORY');
   node(home,'h1','Past conversations');
   if(!history){node(home,'p','This browser could not open its local database, so history can’t be kept here. Try another browser, or turn off private browsing.');return;}
@@ -228,7 +229,7 @@ function browse(filter=''){
 }
 async function read(id,filter){
   const version=++epoch;
-  const nav=navigation();
+  const nav=navigation('history');
   nav.children[0].onclick=()=>browse(filter);
   const title=node(home,'h2','Opening…');
   try{
@@ -278,7 +279,7 @@ async function read(id,filter){
 // ---------- Writings: the resident's own journals and writings ----------
 async function writings(query=''){
   const version=++epoch;
-  navigation();
+  navigation('writings');
   node(home,'h1',RES+'’s Writings');
   if(!history){node(home,'p','This browser could not open its local database, so writings can’t be kept here.');return;}
   node(home,'small','Journals, letters, songs, notes: anything '+SHORT+' wrote, as text or Markdown files. They’re sealed with your House key in this browser, and '+SHORT+' can find and read them by name or by topic.');
@@ -318,7 +319,7 @@ async function writings(query=''){
 }
 async function viewWriting(entry,query){
   const version=++epoch;
-  navigation();
+  navigation('writings');
   node(home,'button','Back to writings',()=>writings(query));
   node(home,'h2',entry.path);
   const status=node(home,'p','Opening…');
@@ -339,7 +340,7 @@ async function viewWriting(entry,query){
 
 function backup(){
   epoch++;
-  navigation();
+  navigation('backup');
   node(home,'h1','Backup');
   node(home,'p','A backup holds your saved chats, daily chats, pinned note, pictures, journal, free-time log, '+SHORT+'’s amoeba and voices, all still locked with your House key. Saved provider keys are left out, and so is imported history and writings: keep the original files for those. Keep the backup and the House key in different places.');
   const status=node(home,'p','');status.setAttribute('role','status');
