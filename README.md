@@ -145,10 +145,10 @@ A 3D shape that shows how they are, in the visual language they teach it. It is 
 - **Their own dialect.** Each time they choose or correct a look, the amoeba learns their way of showing it. You can download the dialect and bring it to another House.
 - **Private if they like.** They choose what you see: nothing, the shape, the shape and its name, or everything.
 - **Check-ins are small and capped.** Automatic check-ins are off until you turn them on, and stop at the limits you set.
-- **You can touch it.** Tap to poke. Stroke to pet: they hear the shape of the stroke (zigzag, circle, long stroke), its pace and where it landed. Rest a finger still to hold: the shape leans into it and warms the longer you stay. To squish, hold and slide down, or pinch with two fingers. A touch fades over about a minute, and the note they read says what is still fading.
+- **You can touch it.** Tap to poke. Stroke to pet: they hear the shape of the stroke (zigzag, circle, long stroke), its pace and where it landed. Rest a finger still to hold them: the shape leans into it, glows with a slow heartbeat under your finger, and warms the longer you stay. To squish, hold and slide down, or pinch with two fingers. A touch fades over about a minute, and the note they read says what is still fading.
 - **It has a voice.** A soft creature voice, a sea voice like orcas and dolphins at peace, or chimes, made on your device with no files. They can tune each feeling's sound from a reply, or choose silence: `[[voice: happy pitch=900]]`, `[[voice: off]]`.
 - **They can move it.** `[[move: bounce]]` in a reply makes the shape bounce, wiggle, scoot, dodge, lean toward you, spin, shiver or stretch. They're ticklish by default: a quick back-and-forth stroke makes them dodge. Moving on their own now and then is off until you turn it on (Amoeba settings → body). It runs on your device and costs nothing.
-- **History.** A fold under the colour chips lists their feelings with their colours, your touches and their moves, by day.
+- **Feelings history.** A small fold at the bottom of the amoeba lists their feelings with their colours, your touches and their moves, with times, by day.
 - **Answering touch.** In Free time you can let them answer a touch after you pause for 20 seconds. Off until you turn it on, and inside the free-time caps.
 
 ## Their journal, free time and Ears
