@@ -53,6 +53,6 @@ test('the Dream Bank rewrites a short page from the day, off by default, and the
   assert.equal((await book.read()).know.day,'2026-12-29');
   const chat=readFileSync(new URL('../assets/house-chat.js',import.meta.url),'utf8');
   assert.match(chat,/if\(!force&&storage\?\.getItem\(dreamSlot\)!=='on'\)return;/);
-  assert.match(chat,/const splitReply=text=>amoeba\.split\(parseDrawTags\(parseSightTags\(parseSelfTags\(text\)\.text\)\.text\)\.text,replyStatus\);/);
+  assert.match(chat,/const splitReply=text=>amoeba\.split\(parseSceneTags\(parsePaintTags\(parseDrawTags\(parseSightTags\(parseSelfTags\(text\)\.text\)\.text\)\.text\)\.text\)\.text,replyStatus\);/);
   assert.doesNotMatch(chat,/short and warm/);
 });

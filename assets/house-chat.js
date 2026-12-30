@@ -5,6 +5,9 @@ import config from '../house.config.js';
 import {PERSON,RES,SHORT,ROOM,ZONE,placeName,whoLine,KEEP_NAMES} from './house-names.js';
 import {dailyStore,dayKey,recentPairs} from './house-days.js';
 import {nowLine,withTimes} from './house-time.js';
+import {createStudio} from './house-studio.js';
+import {parsePaintTags,paintInstructions} from './house-paint.js';
+import {parseSceneTags,sceneInstructions} from './house-scene.js';
 import {readDraw,saveDraw,parseDrawTags,drawEstimate,drawInstructions,drawRequest} from './house-draw.js';
 import {createLibrary,parseLookup,findLookup,instructionsFor,receipt} from './house-fetch.js';
 import {checkSecrets,protectedCopy,exitPayload} from './house-exit.js';
@@ -245,6 +248,7 @@ export function buildPayload(state,first=false,keys=[],skipped=[],included=new S
   if(s.album)system+='\n'+s.album;
   if(s.sight)system+='\n'+s.sight;
   if(state.drawText)system+='\n'+state.drawText;
+  if(state.studioText)system+='\n'+state.studioText;
   const writes=state.googleOn&&(state.googleWrite?.mail||state.googleWrite?.drive);
   if(state.fetchEnabled&&writes)system+='\n'+instructionsFor({google:true,calendar:Boolean(state.calendarOn),gallery:Boolean(state.albumText),web:state.webOn?webInstructions(state.webSource):''}).replace('connected read-only','connected').replace('You cannot send, draft, move or delete anything in Google.','You cannot delete, trash or move anything in Google.')+'\n'+actInstructions(state.googleWrite)+(state.googleWrite.mail&&state.googleWrite.drive?'':'\nFor what is not allowed in this sign-in, you may ASK the visitor for a manual action with {"ask":"gmail_draft","reason":"why","body":"text"}.');
   else if(state.fetchEnabled)system+='\n'+instructionsFor({google:Boolean(state.googleOn),calendar:Boolean(state.calendarOn),gallery:Boolean(state.albumText),web:state.webOn?webInstructions(state.webSource):''})+(state.googleOn?
@@ -352,7 +356,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     if(t.anchors)await loadPassages();
     selfReport=t.words!==undefined?SHORT+' rewrote their own words.':SHORT+' chose new passages to read themselves back through.';
   }
-  const splitReply=text=>amoeba.split(parseDrawTags(parseSightTags(parseSelfTags(text).text).text).text,replyStatus);
+  const splitReply=text=>amoeba.split(parseSceneTags(parsePaintTags(parseDrawTags(parseSightTags(parseSelfTags(text).text).text).text).text).text,replyStatus);
   // ---------- Sight: the album, and the camera window ----------
   const albumCapSlot='house.'+ROOM+'.album-cap.v1';
   let albumBook=null,albumItems=[],albumNote='',albumThumbs={},galleryFilter='';
@@ -373,6 +377,39 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       }catch(e){albumNote='Could not add '+file.name+': '+(e.message||'unknown error');}
     }
     refreshAlbum();if(n)albumNote='Added '+n+(n===1?' picture':' pictures')+' to the gallery.';
+  }
+  // ---------- Studio: Paint and 3D ----------
+  let studioBook=null;
+  const studioSlot='house.'+ROOM+'.studio.v1';
+  const studio=createStudio({
+    onShow:async(dataUrl,kind,summary)=>{
+      try{
+        const small=await makeThumb(dataUrl,{max:1024,quality:0.85});
+        if(s.files.length>=attachmentLimits.count){status='This message already has '+attachmentLimits.count+' pictures.';return open({chatFirst:true});}
+        s.files=[...s.files,{kind:'image',name:kind==='paint'?'painting.jpg':'scene.jpg',dataUrl:small,bytes:Math.round(small.length*0.75),width:1024,height:1024}];
+        const note='[App · Studio] '+PERSON+' handed you '+(kind==='paint'?'your shared canvas':'a snapshot of your 3D scene')+'. '+summary+(kind==='paint'?' You can answer with your own [[paint]] on the same canvas, or anything you like.':'');
+        s.draft=note+(s.draft.trim()?'\n\n'+s.draft:'');s.studioOn=true;
+        status=kind==='paint'?'Your canvas is attached. Add words if you like, then preview and send.':'A snapshot of the scene is attached.';
+      }catch(e){status='Could not attach it: '+(e.message||'unknown error');}
+      open({chatFirst:true});
+    },
+    onSave:async(dataUrl,label,keywords,from)=>{
+      try{if(!albumBook)throw Error('the gallery is not open');albumItems=await albumBook.add({dataUrl:await makeThumb(dataUrl),label,keywords,from,day:dayKey()},albumCap());refreshAlbum();albumNote='Saved “'+label+'” to the gallery.';globalThis.alert?.('Saved to the gallery.');}
+      catch(e){globalThis.alert?.('Could not save it: '+(e.message||'unknown error'));}
+    },
+    onChange:p=>saveStudio(p).catch(()=>{})
+  });
+  async function saveStudio(p){if(!studioBook||!vault)return;const data=JSON.stringify({bg:p.bg,ops:p.ops.slice(-800),scene:studio.scene});if(data.length>900000)return;await studioBook.setItem(studioSlot,await vault.seal({core:data},studioSlot));}
+  async function loadStudio(active=()=>true){
+    if(!studioBook)return;
+    try{const sealed=await studioBook.getItem(studioSlot);if(!sealed)return;const d=JSON.parse((await vault.unseal(sealed,studioSlot)).core);if(!active())return;
+      studio.restore(d);if(d.scene)studio.sceneIn(d.scene);if(d.ops?.length||d.scene)s.studioOn=true;}catch{}
+  }
+  // Their [[paint]] and [[scene]] blocks: they wait in the Studio until you open it, then play while you watch.
+  function applyStudio(text){
+    const p=parsePaintTags(parseSelfTags(text).text).paint,sc=parseSceneTags(text).scene;
+    if(p&&(p.ops.length||p.bg||p.clear)){studio.paintIn(p);s.studioOn=true;if(!studio.isOpen)status=SHORT+' painted on your canvas. Open 🖌 Studio to watch them paint.';setTimeout(()=>saveStudio(studio.paint).catch(()=>{}),100);}
+    if(sc&&sc.objects.length){studio.sceneIn(sc);s.studioOn=true;if(!studio.isOpen)status=SHORT+' built a little 3D scene. Open 🖌 Studio → 3D to spin it.';saveStudio(studio.paint).catch(()=>{});}
   }
   // Drawing: one tag per reply, inside the free-time caps and its own daily cap. The drawing goes to the gallery.
   let drawBusy=false,drawNote='';
@@ -779,7 +816,9 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
   const stampPair=(pair,personAt=Date.now())=>{const now=new Date().toISOString();if(pair[0]&&!pair[0].at)pair[0].at=new Date(personAt).toISOString();if(pair[1]&&!pair[1].at)pair[1].at=now;return pair;};
   const drawRow=()=>{const d=readDraw(storage);return d.model?catalogRows().find(r=>r.id===d.model&&r.provider!=='venice')||null:null;};
   const drawText=()=>{const d=readDraw(storage),row=drawRow();return d.model&&row&&isRouter()&&key?drawInstructions({perDay:d.perDay,refs:Boolean(row.vision)}):'';};
-  const sendState=(cut=0)=>({...s,now:cut||Date.now(),drawText:drawText(),mayEnd:mayEnd(),endedText:endedText(endedList),googleOn:google.connected(),googleWrite:google.canWrite(),calendarOn:google.canCalendar(),...webFlags(),toolNotes:[...s.toolNotes,...touchNotes(cut),...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
+  // The Studio's instructions ride along once you have opened it, or when your message is about painting or 3D.
+  const studioText=()=>s.studioOn||/\b(paint|painting|canvas|draw|drawing|sketch|3d|scene|sculpt|model it)\b/i.test(s.draft||'')?paintInstructions+'\n'+sceneInstructions:'';
+  const sendState=(cut=0)=>({...s,now:cut||Date.now(),drawText:drawText(),studioText:studioText(),mayEnd:mayEnd(),endedText:endedText(endedList),googleOn:google.connected(),googleWrite:google.canWrite(),calendarOn:google.canCalendar(),...webFlags(),toolNotes:[...s.toolNotes,...touchNotes(cut),...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
   let status='',usage='',busy=false;
   let draftOwner=null,draftTask=Promise.resolve();
   function forgetFaces(){
@@ -812,7 +851,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     s.toolNotes=[];s.wake=null;s.shelf='';journals=null;journalList=[];journalReport='';recallIndex=null;recallStore=null;recallReport='';building=false;
     google.clear();googleReport='';s.googleOn=false;pendingAct=null;
     freeBook=null;freeLog=[];freeBusy=false;freeNote='';carryNote='';pingDismissed.clear();creditsAt=0;endedList=[];reopened=null;
-    stopCamera(false);notebook=null;sightBook=cleanNotebook(null);s.sightText='';albumBook=null;albumItems=[];albumNote='';s.albumText='';for(const u of Object.values(albumThumbs))URL.revokeObjectURL(u);albumThumbs={};
+    studio.reset();studioBook=null;s.studioOn=false;stopCamera(false);notebook=null;sightBook=cleanNotebook(null);s.sightText='';albumBook=null;albumItems=[];albumNote='';s.albumText='';for(const u of Object.values(albumThumbs))URL.revokeObjectURL(u);albumThumbs={};
     selfBook=null;selfData=cleanSelf(null);passages=[];selfReport='';s.selfWords=s.readbackText=s.knowText='';
     clearTimeout(touchTimer);touchTimer=null;touches=[];touchRead=0;touchCut=0;
   }
@@ -1102,7 +1141,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
         amoeba.replied({chars:String(result.text||'').length,model:result.model,input:result.input,output:result.output,pricing:result.pricing,trigger:'free'});
         amoeba.fromReply(String(result.text||''),replyStatus);
         await noticeReopen(String(result.text||''));
-        await applySelf(String(result.text||''));applyDraw(String(result.text||'')).catch(()=>{});
+        await applySelf(String(result.text||''));applyDraw(String(result.text||'')).catch(()=>{});applyStudio(String(result.text||''));
         feel({kind:'reply',input:result.input||Math.ceil(JSON.stringify(payload).length/4),model:result.model,window:modelWindow()});
         const visible=splitReply(String(result.text||'')).text;
         const found=!result.limited?findLookup(visible):{request:null};
@@ -2080,6 +2119,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       node(near,'button','⚙ Settings',()=>{openLeft();settings.open=true;});
       node(near,'button','✦ Amoeba',()=>openRight());
       node(near,'button','👁 Show '+SHORT,()=>{startCamera().then(()=>open({chatFirst:true}));});
+      node(near,'button','🖌 Studio',()=>{s.studioOn=true;studio.open();});
       if(s.model&&!canSend())node(home,'small','Add your '+names[provider]+' key in ⚙ Models & settings to send.');
       else if(provider==='routerSonnet'||provider==='venice'&&!now?.free)node(home,'small','Paid'+(now?.price?' · '+priceLabel(now):'')+' · Sending uses credits.');
     }
@@ -2515,7 +2555,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
           if(!first&&!continuation)amoeba.visitorWrote(original.length);
           amoeba.replied({chars:result.text.length,model:result.model,input:result.input,output:result.output,pricing:result.pricing});
           amoeba.fromReply(result.text,replyStatus);
-          await applySelf(result.text).catch(()=>{});applyDraw(result.text).catch(()=>{});
+          await applySelf(result.text).catch(()=>{});applyDraw(result.text).catch(()=>{});applyStudio(result.text);
           if(files?.length)keepPictures(files,result.text).catch(()=>{});
           feel({kind:'reply',input:result.input||Math.ceil(JSON.stringify(payload).length/4),model:result.model,window:modelWindow()});
           if(continuation&&pending?.result&&journalish(pending.request,pending.result))feel({kind:'journal_read'});
@@ -2586,7 +2626,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     if(vault)await amoeba.load(vault);
     // The shelf lookup only adds one line to the wake-up load, so it never holds up reopening the chat.
     loadShelf(()=>current===version);
-    await Promise.all([loadJournals(()=>current===version),loadRecall(()=>current===version),loadFree(()=>current===version),loadEnded(()=>current===version),loadSelf(()=>current===version),loadAlbum(()=>current===version)]);
+    await Promise.all([loadJournals(()=>current===version),loadRecall(()=>current===version),loadFree(()=>current===version),loadEnded(()=>current===version),loadSelf(()=>current===version),loadAlbum(()=>current===version),loadStudio(()=>current===version)]);
     try{if(days?.enabled())await startDaily(()=>current===version);}catch{}
   },addWriting({id,path,text}){
     if(!s.writings.some(w=>w.id===id))s.writings.push({id,path,text});
@@ -2605,6 +2645,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     try{selfBook=selfStore(vault,storage);}catch{selfBook=null;}
     try{const idb=idbStore('house-'+ROOM+'-gallery');albumBook=albumStore(vault,idb||storage);if(idb)albumBook.moved=true;}catch{albumBook=null;}
     try{notebook=notebookStore(vault,storage);}catch{notebook=null;}
+    try{studioBook=idbStore('house-'+ROOM+'-studio')||storage;}catch{studioBook=null;}
     webSettings=readWebSettings(storage,config.webSearch);veniceKeyForWeb='';
     try{if(vault.venice.has())vault.venice.read().then(v=>{if(vault===value)veniceKeyForWeb=v||'';}).catch(()=>{});}catch{}
     freeSettings=readFreeSettings(storage);lastActivity=Date.now();

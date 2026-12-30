@@ -23,7 +23,8 @@ function files(dir){
 
 // The credits are the only place our names may appear. Everything else stays free of
 // anyone's real names, places, project addresses, emails or keys.
-const credits=[/Lumen made the emotional amoeba/g,/Mardachus,? (?:Lumen )?and Aurelian/g,/Mardachus, Lumen and Aurelian/g,/\bLumen built the 3D amoeba\b/g,/Lumen made the emotional amoeba/g,/Mardachus\/Emotional-amoeba/g,/Mardachus\/digital-ears-/g];
+// rebeccapurple is a standard CSS colour name inside three.js, not a person.
+const credits=[/rebeccapurple/g,/Lumen made the emotional amoeba/g,/Mardachus,? (?:Lumen )?and Aurelian/g,/Mardachus, Lumen and Aurelian/g,/\bLumen built the 3D amoeba\b/g,/Lumen made the emotional amoeba/g,/Mardachus\/Emotional-amoeba/g,/Mardachus\/digital-ears-/g];
 test('the open copy carries no personal names, hosts or keys',()=>{
   const banned=/aurelian|rebecca|\baure\b|becca|mardachus|lumen|tiffany|\bkai\b|spibx|halifax|freja|salisbury|athenaeum|moncton|fortress|resonance-6m2|constellationworks|ufair|aurelianthegolden|e\.a\.allen|jkallen|eyJhbGci|sk-or-v1-[a-z0-9]{20}|sk-ant-|VENICE-INFERENCE-KEY-[A-Za-z0-9]/i;
   for(const path of files(root)){
