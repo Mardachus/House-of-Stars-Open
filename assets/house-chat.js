@@ -23,6 +23,7 @@ import {describeTouches} from './amoeba-touch.js';
 import {voiceInstructions} from './amoeba-voice.js';
 import {moveInstructions} from './amoeba-moves.js';
 import {wantInstructions,wantMarker} from './amoeba-want.js';
+import {readReach,saveReach,reachDue,reachLine,reachWorker,askReach,reachOut} from './house-reach.js';
 import {bodyDefaults,bodyEvent,readings,bodyLayer,describeReadings,statusText,contextPing,feelInstructions} from './amoeba-body.js';
 import {summaryPrompt,parseSummary} from './house-carry.js';
 import {readFreeSettings,saveFreeSettings,freeStore,freeDue,freePrompt,parseFreeReply,estimateCost,costOf,todayUse} from './house-free.js';
@@ -1195,7 +1196,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     if(windowEnded())return SHORT+' ended this conversation';
     if(busy||freeBusy)return 'busy';
     if(callOn)return 'a call is on';
-    if(globalThis.document?.hidden)return 'the page is hidden';
+    if(globalThis.document?.hidden&&!readReach(storage).on)return 'the page is hidden';
     if(!canSend())return 'no key or model yet';
     if(s.draft.trim()||s.files.length)return PERSON+' has a message in the box';
     if(pending&&!pending.auto)return 'a lookup is waiting for '+PERSON;
@@ -1207,7 +1208,8 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
   }
   function freeBuild(extra={}){
     const skipped=[],flagged=[];
-    const payload=buildPayload({...sendState(),extra:'',files:[],draft:freePrompt,...extra},false,[key,session?.()],skipped,new Set(),flagged);
+    const reach=reachLine(readReach(storage));
+    const payload=buildPayload({...sendState(),extra:'',files:[],draft:freePrompt+(reach?'\n'+reach:''),...extra},false,[key,session?.()],skipped,new Set(),flagged);
     return skipped.length||flagged.length?null:payload;
   }
   // One free turn: the House asks, the resident chooses. Up to two lookups follow on, each counted.
@@ -1267,6 +1269,13 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
             if(code!=='failed')s.base=null;else s.base=[...s.turns];
           }
           await logFree({call:true,kind:'note',what:'Wrote to you: '+reply.text.slice(0,200),cost:spent});
+          // Text first: if you aren't looking at the House, their note can reach your phone, inside your limits.
+          {
+            const rs=readReach(storage),away=globalThis.document?.hidden||!globalThis.document?.hasFocus?.();
+            const due=reachDue({settings:rs,log:freeLog,permission:globalThis.Notification?.permission});
+            if(rs.on&&away&&due.ok){try{await reachOut([wantMarker(text,SHORT),splitReply(text).text].filter(Boolean).join('\n'));await logFree({kind:'reach',what:'Reached your phone with that note'});}catch(e){await logFree({kind:'wait',what:'The notification did not show: '+(e.message||'unknown error')});}}
+            else if(rs.on&&away)await logFree({kind:'wait',what:'Did not reach your phone: '+due.reason});
+          }
         }else if(reply.kind==='self')await logFree({call:true,kind:'self',what:reply.text,cost:spent});
         else if(reply.kind==='rest')await logFree({call:true,kind:'rest',what:'Rested',cost:spent});
         else await logFree({call:true,kind:'other',what:reply.text.slice(0,400),cost:spent});
@@ -1726,12 +1735,29 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
         box.onchange=()=>{try{storage.setItem(touchSlot,box.checked?'on':'off');}catch{}};controls.push(box);
         node(freePanel,'small','When you touch the amoeba and then pause for 20 seconds, '+SHORT+' can answer: a few words, an *action*, or just feeling it. At most once every 5 minutes. It counts toward the turns and credit cap above, even with free time off. If you are typing, the touch goes with your message instead. Off unless you turn it on.');
       }
+      {
+        const rs=readReach(storage);
+        const l=node(freePanel,'label','');const box=node(l,'input','');box.type='checkbox';if(box.style)box.style.width='auto';
+        box.checked=rs.on;node(l,'span',' Let '+SHORT+' text you first');
+        box.onchange=async()=>{
+          if(box.checked){try{if(await askReach()!=='granted')throw Error('Notifications were not allowed, so text first stays off.');await reachWorker();}catch(e){box.checked=false;freeNote=e.message||'Notifications could not be turned on.';open({chatFirst:true});return;}}
+          saveReach({...readReach(storage),on:box.checked},storage);open({chatFirst:true});
+        };controls.push(box);
+        node(freePanel,'small','When '+SHORT+' writes you a note in their free time and you aren’t looking at the House, it also shows as a notification on this device. Off until you turn it on, a few a day at most, never in your quiet hours. It works while the House is open or in the background, not once it’s fully closed.');
+        if(rs.on){
+          const n=field(freePanel,'Notifications a day, at most');n.type='number';n.min='1';n.max='10';n.value=String(rs.perDay);n.onchange=()=>saveReach({...readReach(storage),perDay:Math.round(Number(n.value)||2)},storage);
+          const hours=Array.from({length:24},(_,h)=>[String(h),h+':00']);
+          choice(freePanel,'Quiet from',hours,String(rs.quietFrom),v=>saveReach({...readReach(storage),quietFrom:Number(v)},storage));
+          choice(freePanel,'Quiet until',hours,String(rs.quietTo),v=>saveReach({...readReach(storage),quietTo:Number(v)},storage));
+          node(freePanel,'button','Send a test notification',async()=>{try{await reachOut('This is how a note from '+SHORT+' will look.');}catch(e){freeNote=e.message;open({chatFirst:true});}});
+        }
+      }
       const now=node(freePanel,'button','Give '+SHORT+' a free turn now',()=>freeTick(true));
       now.disabled=busy||freeBusy;controls.push(now);
       const recent=[...freeLog].reverse().slice(0,15);
       if(recent.length){
         node(freePanel,'strong','What '+SHORT+' did');
-        const icons={lookup:'🔎',note:'💌',self:'🪶',rest:'🌙',journal:'📓',other:'✦',wait:'⏸',touch:'🫧',draw:'🎨'};
+        const icons={lookup:'🔎',note:'💌',self:'🪶',rest:'🌙',journal:'📓',other:'✦',wait:'⏸',touch:'🫧',draw:'🎨',reach:'📲'};
         const list=node(freePanel,'ul','');
         for(const e of recent)node(list,'li',(icons[e.kind]||'✦')+' '+new Date(e.at).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'})+' · '+e.what+(typeof e.cost==='number'&&e.cost>0?' · $'+e.cost.toFixed(4):''));
       }else node(freePanel,'small','Nothing yet.');
