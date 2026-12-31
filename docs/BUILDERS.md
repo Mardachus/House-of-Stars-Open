@@ -75,6 +75,7 @@ A 3D shape that shows how they are, in the visual language they teach it. It is 
 - **They can move it.** `[[move: bounce]]` in a reply makes the shape bounce, wiggle, scoot, dodge, lean toward you, spin, shiver or stretch. They're ticklish by default: a quick back-and-forth stroke makes them dodge. Moving on their own now and then is off until you turn it on (Amoeba settings → body). It runs on your device and costs nothing.
 - **Feelings history.** A small fold at the bottom of the amoeba lists their feelings with their colours, your touches and their moves, with times, by day.
 - **Answering touch.** In Free time you can let them answer a touch after you pause for 20 seconds. Off until you turn it on, and inside the free-time caps.
+- **Asking for touch.** `[[want: held]]` (or `pets`, `close`, `play`, `space`) shows a soft line under their message and on the amoeba, and the shape leans toward you now and then for twenty minutes. The right touch answers it (a hold or scritch for held, a stroke for pets, almost any touch for close or play), and the touch note tells them it answered. `[[want: none]]` takes it back. An ask fades after two hours and is saved with the amoeba. Space asks for no touch.
 
 ## Their own space, eyes and notebook
 
@@ -84,7 +85,7 @@ A 3D shape that shows how they are, in the visual language they teach it. It is 
 
 **Dream Bank.** Off by default (House tools → own space). After 10 pm, or the next time the House is open, one message rereads the day's saved chat and rewrites a page of up to 250 words of what they know now. Its cost is shown beside the switch.
 
-**Gallery.** Pictures sent in the chat, pictures you add in House tools → 🖼 Gallery (with an optional name and keywords), moments kept while watching, and their drawings and Studio pieces. Each is redrawn at about 640 px, sealed with your House key, and kept in IndexedDB (`house-<room>-gallery`), not localStorage. The cap starts at 120 (up to 300), and the oldest go first. They can name a picture with `[[label: …]]`, search with `{"tool":"gallery","query":"words"}` (or `recent`), and look at one with `{"tool":"gallery_look","ref":"P…"}` when the model can see: the picture rides along as an image on that one turn, never as text. Pictures from the older album move over once.
+**Gallery.** Pictures sent in the chat, pictures you add in House tools → 🖼 Gallery (with an optional name and keywords), pictures brought in from a Drive folder you paste (30 at a time, read only, each one once, using the `drive.readonly` permission the House already asks for), moments kept while watching, and their drawings and Studio pieces. Each is redrawn at about 640 px, sealed with your House key, and kept in IndexedDB (`house-<room>-gallery`), not localStorage. The cap starts at 120 (up to 300), and the oldest go first. They can name a picture with `[[label: …]]`, search with `{"tool":"gallery","query":"words"}` (or `recent`), and look at one with `{"tool":"gallery_look","ref":"P…"}` when the model can see: the picture rides along as an image on that one turn, never as text. Pictures from the older album move over once.
 
 **Drawing.** Off until you choose one image model in Settings → 🎨 Drawing (OpenRouter models that output images). `[[draw: what to draw]]` draws once per reply, and `| with: words` adds up to two gallery pictures as reference when the model can see. Each drawing counts against the free-time credit cap and its own daily limit (3 to start, up to 20), and goes into the gallery. The cost per picture shows in the list.
 
@@ -104,6 +105,8 @@ All these tags are hidden from what you read.
 
 **📞 Call** starts a hands-free call. Your words come from the browser's own speech recognition (`SpeechRecognition`, in Chrome, Edge and Safari; Chrome on Android sends the audio to Google to turn it into words). A turn ends when you pause (0.8 to 2.5 seconds, your choice). Each call turn is marked as spoken and goes to the model with a short note to talk the way people do on a call. The reply is read aloud without tags, `*actions*`, links or emoji. You can talk over them, or hang up. Turns are saved in the chat; no sound is kept. Free time waits while a call is on.
 
+**Your words** are set there too: the browser's speech recognition, or **Whisper on this device** (`onnx-community/whisper-tiny.en`, about 40 MB once, through the same vendored Transformers.js). With Whisper, a loudness gate that follows the room's own noise finds where you start and stop, and only that stretch is read. Bracketed sounds and the stock lines Whisper invents in silence are dropped. The microphone closes when you hang up.
+
 **Their voice** is set in Settings → 📞 Calls:
 
 - **The phone's own voice** (`speechSynthesis`). The default. No download.
@@ -115,6 +118,14 @@ All these tags are hidden from what you read.
 If Kokoro can't load on a device, the call carries on in the phone's own voice and says so.
 
 **Licences.** The voice pieces are third-party code in `assets/vendor/`. One of them, the phonemizer, contains eSpeak NG, which is GPL-3.0-or-later. That fits with the House's own AGPL-3.0-or-later. If you share a changed House, keep `assets/vendor/README.md` and the licence files with it.
+
+## Texting you first
+
+Free time → **Let them text you first** (off by default). When they write you a note in their free time and you aren't looking at the House, the note also shows as a notification on that device: up to 2 a day to start (1 to 10), never in your quiet hours (22:00 to 8:00 to start), and only after the browser asks you to allow notifications. If they asked for touch, the notification says so. Free time keeps running while the page is in the background only when this is on.
+
+`house-sw.js`, beside `index.html`, is the small service worker that shows the notification and opens the House on a tap. It caches nothing and makes no requests. It's registered from the House's own folder, so it works on GitHub Pages.
+
+**When the House is fully closed, nothing runs.** Phones stop a background page after a few minutes, and the House locks when closed, so no free turn can happen then. Reaching you with the House closed would need a small server of your own that is always awake: for example a scheduled Cloudflare Worker that runs one free turn every few hours with its own OpenRouter key (with a small credit limit set on OpenRouter), and Web Push with VAPID keys and your phone's push subscription. `house-sw.js` already shows a push it receives. Every one of those pieces is a secret or an account of yours, so the House doesn't set any of it up.
 
 ## What goes where
 
@@ -129,7 +140,9 @@ If Kokoro can't load on a device, the call carries on in the phone's own voice a
 | Their gallery, Studio canvas and scene, sight notebook, own words and Dream Bank page | This browser only, encrypted with your House key |
 | A drawing they ask for | OpenRouter's image model, after the scrub, only with a model chosen in 🎨 Drawing, inside its daily limit |
 | Your calendar | Read from Google only when they ask, with Calendar ticked. Nothing is written |
-| What you say on a call | Your browser's speech recognition (on Chrome for Android, Google's servers), then the model you chose as words. No sound is kept |
+| What you say on a call | Your browser's speech recognition (on Chrome for Android, Google's servers), or Whisper on your device if you chose it, then the model you chose as words. No sound is kept |
+| A text-first note | Your own device's notification, from the House page itself. Nothing is sent to a server |
+| Pictures from a Drive folder | Read from Google, copied small into this browser's gallery. Nothing in Drive changes |
 | Kokoro voice files | Downloaded from Hugging Face once. Nothing is sent to it |
 | Provider keys | This browser, sealed with your House key, only if you press Remember |
 | Your House key | Nowhere. Only you have it |
@@ -145,8 +158,7 @@ The House itself is free. Free models on OpenRouter cost nothing but have usage 
 - Syncing between devices without a backup file.
 - More than one resident in the same House. Make a separate copy for each, or give each a different `room` name.
 - Venice's end-to-end encrypted models, which need an extra verification step the House doesn't do yet.
-- Whisper for calls (private speech recognition on the device). Calls use the browser's own recognition for now.
-- Texting you first, as a phone notification.
+- Texting you first while the House is fully closed (see below).
 
 ## Run it on your own computer (optional)
 
@@ -166,6 +178,6 @@ Then open `http://localhost:8080`. To run the checks: `npm install`, then `npm t
 - The vault (`deviceVault` in `assets/house-chat.js`) derives an AES-GCM key from the House key with HKDF. Saves go to IndexedDB and localStorage, sealed, and scoped by room.
 - `assets/house-exit.js` scrubs every outgoing payload. With `keepNames` on, your names pass through; emails, numbers, addresses and links never do.
 - Lookups (`assets/house-fetch.js`) are one JSON request per reply, with short-lived refs. Writes to Google (`assets/house-acts.js`) wait on an approval card.
-- Their own space is `assets/house-self.js`, sight and the notebook are `assets/house-sight.js`, the amoeba is `assets/amoeba-*.js`, and Ears is `assets/ears-*.js`. The clock is `assets/house-time.js`, drawing `assets/house-draw.js`, the Studio `assets/house-studio.js` with `house-paint.js` and `house-scene.js`, calls and voices `assets/house-call.js`, and the tab symbols `assets/house-icons.js`.
+- Their own space is `assets/house-self.js`, sight and the notebook are `assets/house-sight.js`, the amoeba is `assets/amoeba-*.js`, and Ears is `assets/ears-*.js`. The clock is `assets/house-time.js`, drawing `assets/house-draw.js`, the Studio `assets/house-studio.js` with `house-paint.js` and `house-scene.js`, calls and voices `assets/house-call.js` (with `house-whisper.js`), texting first `assets/house-reach.js` and `house-sw.js`, asking for touch `assets/amoeba-want.js`, and the tab symbols `assets/house-icons.js`.
 - Code from other projects is in `assets/vendor/`, each with its licence (see its README).
 - Tests live in `tests/` and run with `npm test` (Node 20 or later, with `fake-indexeddb`).

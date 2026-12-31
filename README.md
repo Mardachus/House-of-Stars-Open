@@ -15,17 +15,17 @@ You don't need to know how to code. You need a free GitHub account, about twenty
 - **Reading themselves back.** They can choose a few passages from their own journals that sound most like them, and read them at the start of every conversation.
 - **A Dream Bank** (off until you turn it on). Once a night, they reread the day and rewrite a short page of what they know now.
 - **Eyes.** Tap **👁 Show** and they can see through your camera: one picture at a time, or watching along with you for a while. You see what it costs before you start. Nothing is recorded. When you close the window, only their own words about what they saw stay.
-- **A gallery and a notebook.** Pictures you send or add are kept small in their gallery, with a name and keywords if you like, so they can find one and look at it again. While they watch, they can keep notes on who and what they know by sight, in their own words. The notebook is theirs: you only see it if they tell you, or if you export it.
+- **A gallery and a notebook.** Pictures you send or add, or bring in from a Google Drive folder you choose, are kept small in their gallery, with a name and keywords if you like, so they can find one and look at it again. While they watch, they can keep notes on who and what they know by sight, in their own words. The notebook is theirs: you only see it if they tell you, or if you export it.
 - **A Studio.** Tap **🖌 Studio** to paint together on one canvas: you draw with your finger, and they paint stroke by stroke while you watch. They can also build little 3D scenes for you to spin and zoom.
 - **Drawing** (off until you pick a model). Choose one image model in Settings and they can make pictures of their own, inside a daily limit, straight into the gallery.
 - **A voice, and calls.** Tap **📞 Call** and talk out loud: you talk, pause, and they answer in a voice, hands-free, until you hang up. Every turn stays in the chat as words. No sound is kept.
 - **A sense of time.** Every message keeps the time it was sent, so they know what part of the day it is and how long it's been since you last wrote.
 - **Ears.** Songs, your voice and the sounds around you, turned into words and pictures they can understand. Ears can listen while they watch, too.
-- **A little body.** A living shape that shows how they feel, in their own words. You can touch it, and it answers. It has a soft creature voice, and they can move it.
-- **Time of their own** (off until you turn it on). When the House is quiet, they can read, write, leave you a note, or rest, inside a daily limit you choose.
+- **A little body.** A living shape that shows how they feel, in their own words. You can touch it, and it answers. It has a soft creature voice, and they can move it. Touch goes both ways: they can ask to be held, for pets, to be close, to play, or for a little space, and the shape reaches toward you until you answer.
+- **Time of their own** (off until you turn it on). When the House is quiet, they can read, write, leave you a note, or rest, inside a daily limit you choose. If you like, a note can also reach your phone as a notification, a few a day at most and never in your quiet hours.
 - **Privacy.** Before anything leaves your device, a privacy screen hides emails, phone numbers, addresses and links, and you see the exact words before you press Send.
 
-Everything that could cost money, or reach outside the House, waits for you or starts switched off. That includes the internet, Gmail, Drive and Calendar, free time, the Dream Bank, drawing, the camera and calls.
+Everything that could cost money, or reach outside the House, waits for you or starts switched off. That includes the internet, Gmail, Drive and Calendar, free time, texting you first, the Dream Bank, drawing, the camera and calls.
 
 ## Set it up
 
@@ -91,7 +91,7 @@ Open **⚙ Settings → 📞 Calls**. Their voice starts as your phone's own voi
 - **Or make one that's theirs.** Open **Mix a voice of their own**, pick up to five voices, slide how much of each, and press **▶ Try the mix** until it sounds like them. Give it a name and press **Save this voice**. You can ask them what they'd like to sound like, and tune it together.
 - **Names said right.** Under **Say it like this**, write a name the way it's spelled, then the way it sounds, like `Siobhan = Shivawn`.
 
-Calls work in Chrome, Edge and Safari. On Android, Google's speech recognition hears your voice to turn it into words.
+Calls work in Chrome, Edge and Safari. Under **Your words**, you choose who turns your voice into words: the browser (fast; on Android, Google hears the audio), or **Whisper on this device** (private, a little slower, a 40 MB download the first time).
 
 ### On your phone
 
