@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,existsSync} from 'node:fs';
-import {speakable,sentences,blendVoice,callCost,createCall,phoneListener,readCallSettings,saveCallSettings,cleanMix,voicePlan,STOCK_VOICES,voiceLabel,callInstructions,putVoice} from '../assets/house-call.js';
+import {speechGate,speakable,sentences,blendVoice,callCost,createCall,phoneListener,readCallSettings,saveCallSettings,cleanMix,voicePlan,STOCK_VOICES,voiceLabel,callInstructions,putVoice} from '../assets/house-call.js';
 import {phonemize} from '../assets/vendor/kokoro/phonemizer.js';
 import {PERSON} from '../assets/house-names.js';
 
@@ -19,7 +19,7 @@ test('what the voice reads: no tags, actions, links or emoji, and names said the
 
 test('voices: the phone’s own by default, any stock Kokoro voice, or a named mix of up to five',()=>{
   const st=new Map();const storage={getItem:k=>st.get(k)??null,setItem:(k,v)=>st.set(k,v)};
-  assert.deepEqual(readCallSettings(storage),{voice:'phone',mixes:[],wait:1.2,speed:1,say:[]});
+  assert.deepEqual(readCallSettings(storage),{voice:'phone',mixes:[],words:'phone',wait:1.2,speed:1,say:[]});
   assert.deepEqual(voicePlan(readCallSettings(storage)),{kind:'phone'});
   assert.equal(Object.keys(STOCK_VOICES).length,28);assert.match(voiceLabel('bm_george'),/George · British/);
   saveCallSettings({voice:'stock:af_heart',wait:9,speed:2},storage);
@@ -91,4 +91,24 @@ test('the call lives behind one 📞 Call button, and its turns are marked spoke
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   assert.match(html,/https:\/\/huggingface\.co\/onnx-community\/Kokoro-82M-v1\.0-ONNX\//);
   assert.match(html,/script-src 'self' 'wasm-unsafe-eval';/);
+});
+
+import {cleanWords} from '../assets/house-whisper.js';
+test('Whisper is the private choice for your words: a loudness gate finds each turn, and noise is dropped',()=>{
+  const st=new Map();const storage={getItem:k=>st.get(k)??null,setItem:(k,v)=>st.set(k,v)};
+  saveCallSettings({words:'whisper'},storage);assert.equal(readCallSettings(storage).words,'whisper');
+  saveCallSettings({words:'somewhere'},storage);assert.equal(readCallSettings(storage).words,'phone');
+  const g=speechGate({wait:0.5,minSpeech:0.3});
+  const blk=new Float32Array(1600);// 0.1 s
+  for(let i=0;i<20;i++)assert.equal(g.push(-70,blk),null);
+  for(let i=0;i<5;i++)g.push(-25,blk);
+  let out=null;for(let i=0;i<6&&!out;i++)out=g.push(-70,blk);
+  assert.ok(out instanceof Float32Array);assert.ok(out.length>=1600*9);
+  for(let i=0;i<20;i++)g.push(-70,blk);g.push(-25,blk);let cough=null;for(let i=0;i<6;i++)cough=cough||g.push(-70,blk);
+  assert.equal(cough,null,'a cough is too short to be a turn');
+  assert.equal(cleanWords(' [BLANK_AUDIO] '),'');assert.equal(cleanWords('Thank you.'),'');assert.equal(cleanWords('Come look. (laughs)'),'Come look.');
+  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  assert.match(html,/https:\/\/huggingface\.co\/onnx-community\/whisper-tiny\.en\//);
+  const chat=readFileSync(new URL('../assets/house-chat.js',import.meta.url),'utf8');
+  assert.match(chat,/callListener\?\.close\?\.\(\)/,'hanging up closes the microphone');
 });

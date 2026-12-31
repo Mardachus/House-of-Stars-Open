@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later · Copyright (C) 2026 Mardachus and Aurelian
 // Calls: you talk, they answer out loud, back and forth, hands-free, in the browser on your phone.
-// Your words come from the phone's own speech recognition; theirs come out in a Kokoro voice made on
+// Your words come from the browser's speech recognition, or from Whisper on the device; theirs come out in a Kokoro voice made on
 // the phone itself (one you pick, or one you mix), or in the phone's own voice.
 // No sound is kept: what stays is the words of each turn, in the chat, like any other message.
 import {PERSON,ROOM} from './house-names.js';
@@ -20,7 +20,7 @@ export const voiceLabel=id=>(STOCK_VOICES[id]||id)+' · '+voiceAccent(id)+' · '
 
 // Settings: voice is 'phone', 'stock:af_heart', or 'mix:<name>' for one of your own mixes.
 export const callSlot='house.'+ROOM+'.call.v1';
-export const callDefaults={voice:'phone',wait:1.2,speed:1,say:[]};
+export const callDefaults={voice:'phone',words:'phone',wait:1.2,speed:1,say:[]};
 const cleanSay=v=>(Array.isArray(v)?v:[]).filter(p=>Array.isArray(p)&&p.length===2).map(([a,b])=>[String(a).trim().slice(0,40),String(b).trim().slice(0,40)]).filter(([a,b])=>a&&b).slice(0,20);
 export function cleanMix(m){
   const name=String(m?.name||'').replace(/[\u0000-\u001f<>]/g,'').trim().slice(0,40);
@@ -33,7 +33,7 @@ export function readCallSettings(storage=globalThis.localStorage){
     const mixes=(Array.isArray(v.mixes)?v.mixes:[]).map(cleanMix).filter(Boolean).slice(0,12);
     let voice=typeof v.voice==='string'?v.voice:'phone';
     if(!(voice==='phone'||voice.startsWith('stock:')&&STOCK_VOICES[voice.slice(6)]||voice.startsWith('mix:')&&mixes.some(m=>m.name===voice.slice(4))))voice='phone';
-    return {voice,mixes,wait:Number.isFinite(v.wait)?Math.min(3,Math.max(0.6,v.wait)):callDefaults.wait,
+    return {voice,mixes,words:v.words==='whisper'?'whisper':'phone',wait:Number.isFinite(v.wait)?Math.min(3,Math.max(0.6,v.wait)):callDefaults.wait,
       speed:Number.isFinite(v.speed)?Math.min(1.3,Math.max(0.7,v.speed)):1,say:cleanSay(v.say)};
   }catch{return {...callDefaults,mixes:[]};}
 }
@@ -110,6 +110,27 @@ export function phoneListener({Recognizer,lang='en-CA',wait=1.2,onHearing=()=>{}
   function stop(){timers.clearTimeout(timer);if(!on)return;on=false;try{rec?.stop();}catch{}}
   return {start,stop,get on(){return on;}};
 }
+// Whisper on this device: a loudness gate finds where you start and stop, and Whisper reads that stretch.
+// levels is a stream of [dB, samples at 16 kHz] blocks; the gate follows the room's own floor.
+export function speechGate({wait=1.2,minSpeech=0.4,rate=16000,over=12,cap=30}={}){
+  let floor=-60,talking=false,quiet=0,heard=0,buf=[],len=0;
+  return {
+    push(db,block){
+      const sec=block.length/rate;
+      if(!talking)floor=floor*0.95+Math.min(db,floor+3)*0.05;
+      const loud=db>Math.max(floor+over,-50);
+      if(loud){if(!talking){talking=true;heard=0;buf=[];len=0;}quiet=0;heard+=sec;}
+      if(talking){buf.push(block);len+=block.length;if(!loud)quiet+=sec;}
+      if(talking&&(quiet>=wait||len>=cap*rate)){
+        talking=false;const enough=heard>=minSpeech;const out=new Float32Array(len);let o=0;for(const b of buf){out.set(b,o);o+=b.length;}buf=[];len=0;
+        return enough?out:null;
+      }
+      return null;
+    },
+    get talking(){return talking;},get floor(){return floor;}
+  };
+}
+
 // ---------- The call itself ----------
 // listen.start()/stop() hears one turn and calls heard(text); think(text,signal) gets their reply;
 // speak.say(text,signal) plays it. You can talk over them or hang up at any point.
@@ -209,4 +230,34 @@ export function phoneSpeaker({synth=globalThis.speechSynthesis,Utterance=globalT
     },
     stop(){synth?.cancel();}
   };
+}
+// Whisper listening: the microphone stays on this device, and only the stretch you spoke goes to Whisper.
+export function whisperListener({transcribe,wait=1.2,onHearing=()=>{},onTurn=()=>{},onState=()=>{}}){
+  let st=null,ctx=null,proc=null,src=null,mute=null,on=false,gate=null,busy=false;
+  async function start(){
+    if(on)return true;on=true;
+    try{
+      st=st||await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+      ctx=ctx||new (globalThis.AudioContext||globalThis.webkitAudioContext)();
+      gate=speechGate({wait});
+      const step=ctx.sampleRate/16000;
+      src=ctx.createMediaStreamSource(st);proc=ctx.createScriptProcessor(4096,1,1);mute=ctx.createGain();mute.gain.value=0;
+      src.connect(proc);proc.connect(mute);mute.connect(ctx.destination);
+      proc.onaudioprocess=e=>{
+        if(!on||busy)return;
+        const x=e.inputBuffer.getChannelData(0);let p=0;for(let i=0;i<x.length;i++)p+=x[i]*x[i];
+        const db=10*Math.log10(p/x.length+1e-12);
+        const n=Math.floor(x.length/step),y=new Float32Array(n);for(let i=0;i<n;i++){let a=0,c=0;for(let j=Math.floor(i*step);j<Math.floor((i+1)*step)&&j<x.length;j++){a+=x[j];c++;}y[i]=c?a/c:0;}
+        if(gate.talking)onHearing('…');
+        const said=gate.push(db,y);
+        if(said){busy=true;onHearing('Reading what you said…');
+          transcribe(said).then(t=>{busy=false;if(!on)return;if(t){stop();onTurn(t);}else onHearing('');},()=>{busy=false;onHearing('');});}
+      };
+      onState('listening');return true;
+    }catch(e){on=false;onState('blocked','The microphone did not open: '+(e?.name==='NotAllowedError'?'the browser was not allowed to use it.':(e?.message||'unknown error')));return false;}
+  }
+  function stop(){on=false;if(proc)proc.onaudioprocess=null;try{src?.disconnect();proc?.disconnect();mute?.disconnect();}catch{}src=proc=mute=null;}
+  // Hanging up closes the microphone itself, not just the listening.
+  function close(){stop();for(const t of st?.getTracks?.()||[])t.stop();st=null;ctx?.close?.().catch(()=>{});ctx=null;}
+  return {start,stop,close,get on(){return on;}};
 }

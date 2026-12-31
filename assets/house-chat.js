@@ -6,7 +6,8 @@ import {PERSON,RES,SHORT,ROOM,ZONE,placeName,whoLine,KEEP_NAMES} from './house-n
 import {dailyStore,dayKey,recentPairs} from './house-days.js';
 import {nowLine,withTimes} from './house-time.js';
 import {createStudio} from './house-studio.js';
-import {readCallSettings,saveCallSettings,cleanMix,voicePlan,voiceLabel,STOCK_VOICES,SPOKEN_MARK,speechRecognizer,callInstructions,callCost,createCall,phoneListener,loadKokoro,kokoroSpeaker,phoneSpeaker,KOKORO_SIZE} from './house-call.js';
+import {transcribe as whisperWords,WHISPER_SIZE} from './house-whisper.js';
+import {readCallSettings,saveCallSettings,cleanMix,voicePlan,voiceLabel,STOCK_VOICES,SPOKEN_MARK,speechRecognizer,callInstructions,callCost,createCall,phoneListener,whisperListener,loadKokoro,kokoroSpeaker,phoneSpeaker,KOKORO_SIZE} from './house-call.js';
 import {parsePaintTags,paintInstructions} from './house-paint.js';
 import {parseSceneTags,sceneInstructions} from './house-scene.js';
 import {readDraw,saveDraw,parseDrawTags,drawEstimate,drawInstructions,drawRequest} from './house-draw.js';
@@ -418,8 +419,8 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     if(callOn)return;
     if(!canSend()){status='Add a key and choose a model in ⚙ Settings before calling.';return open({chatFirst:true});}
     if(busy){status='Wait for the reply on its way, then call.';return open({chatFirst:true});}
-    if(!speechRecognizer()){status='This browser can’t hear speech. Calls work in Chrome, Edge and Safari.';return open({chatFirst:true});}
     const cs=readCallSettings(storage),plan=voicePlan(cs);
+    if(cs.words!=='whisper'&&!speechRecognizer()){status='This browser can’t hear speech. Calls work in Chrome, Edge and Safari, or choose Whisper in ⚙ Settings → 📞 Calls.';return open({chatFirst:true});}
     callOn=true;busy=true;callTurns=0;
     callUi=callView();
     const ui=callUi;
@@ -439,7 +440,9 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     const hearing=t=>{if(callUi)callUi.hers.textContent=t?'You: '+t:'';};
     const onTurn=t=>callMachine?.heard(t);
     const onListenState=(st,msg)=>{if(msg&&callUi)callUi.note.textContent=msg;if(st==='blocked'||st==='unavailable'){if(callUi)callUi.state.textContent='I can’t hear you on this device right now.';}};
-    callListener=phoneListener({Recognizer:speechRecognizer(),lang:globalThis.navigator?.language||'en-US',wait:cs.wait,onHearing:hearing,onTurn,onState:onListenState});
+    callListener=cs.words==='whisper'
+      ?whisperListener({wait:cs.wait,transcribe:x=>whisperWords(x,{onProgress:f=>hearing('Whisper is getting ready… '+Math.round(f*100)+'% ('+WHISPER_SIZE+' the first time)')}),onHearing:hearing,onTurn,onState:onListenState})
+      :phoneListener({Recognizer:speechRecognizer(),lang:globalThis.navigator?.language||'en-US',wait:cs.wait,onHearing:hearing,onTurn,onState:onListenState});
     callMachine=createCall({listener:callListener,think:callThink,speak:callSpeaker,onState:(st,extra)=>{
       const u=callUi;if(!u)return;
       u.over.hidden=!(st==='speaking'||st==='thinking');
@@ -452,7 +455,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
   }
   function endCall(quiet=false){
     if(!callOn)return;
-    callMachine?.hangUp();callListener?.stop?.();callSpeaker?.stop();callAudio?.close?.().catch(()=>{});
+    callMachine?.hangUp();callListener?.close?.();callListener?.stop?.();callSpeaker?.stop();callAudio?.close?.().catch(()=>{});
     callUi?.remove();callUi=callMachine=callListener=callSpeaker=callAudio=null;callOn=false;busy=false;
     status=callTurns?'Call ended · '+callTurns+(callTurns===1?' turn':' turns')+' saved in the chat.':'Call ended.';
     if(!quiet)open({chatFirst:true});
@@ -1657,7 +1660,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       const cs=readCallSettings(storage),cp=node(left.body,'details','');
       const voiceName=cs.voice==='phone'?'the phone’s voice':cs.voice.startsWith('stock:')?STOCK_VOICES[cs.voice.slice(6)]:cs.voice.slice(4);
       node(cp,'summary','📞 Calls · '+voiceName);
-      node(cp,'small','Tap 📞 Call to talk with '+SHORT+': you talk, pause, and they answer out loud, hands-free, until you hang up. Each turn is an ordinary message (the cost shows on the call screen). Your words go through the browser’s own speech recognition. No sound is kept; the words go in the chat.');
+      node(cp,'small','Tap 📞 Call to talk with '+SHORT+': you talk, pause, and they answer out loud, hands-free, until you hang up. Each turn is an ordinary message (the cost shows on the call screen). Your words go through the browser’s speech recognition, or Whisper on this device if you choose it below. No sound is kept; the words go in the chat.');
       const opts=[['phone','The phone’s own voice (no download)'],...Object.keys(STOCK_VOICES).map(id=>['stock:'+id,voiceLabel(id)]),...cs.mixes.map(m=>['mix:'+m.name,m.name+' · your mix'])];
       choice(cp,'Their voice',opts,cs.voice,v=>{saveCallSettings({...readCallSettings(storage),voice:v},storage);open({chatFirst:true});});
       node(cp,'small','Kokoro voices are made on this device by a small open model ('+KOKORO_SIZE+', downloaded once from Hugging Face). The phone’s own voice needs no download.');
@@ -1667,6 +1670,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
         const sp=field(cp,'Speed (0.7 slower to 1.3 faster)');sp.type='number';sp.step='0.05';sp.min='0.7';sp.max='1.3';sp.value=String(cs.speed);
         sp.onchange=()=>saveCallSettings({...readCallSettings(storage),speed:Number(sp.value)||1},storage);
       }
+      choice(cp,'Your words',[['phone','The browser’s speech recognition (fast; on Android, Google hears the audio)'],['whisper','Whisper on this device (private, slower, '+WHISPER_SIZE+' once)']],cs.words,v=>saveCallSettings({...readCallSettings(storage),words:v},storage));
       choice(cp,'They answer after you pause for',[['0.8','0.8 seconds'],['1.2','1.2 seconds'],['1.8','1.8 seconds'],['2.5','2.5 seconds']],String(cs.wait),v=>saveCallSettings({...readCallSettings(storage),wait:Number(v)},storage));
       // A voice of their own: up to five stock voices blended by weight, named and kept on this device.
       const mx=node(cp,'details','');node(mx,'summary','Mix a voice of their own');
