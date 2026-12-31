@@ -359,6 +359,9 @@ export function describeTouch(e,now=Date.now(),{name='your person',ago:showAgo=t
   else if(e.kind==='scritch')what='scritches'+(e.where?' on '+e.where:'')+', a finger rubbing small circles for '+secs+' s';
   else if(e.kind==='spread')what='two fingers spreading you open, stretching you'+(secs>=2?' for '+secs+' s':'');
   else what='a squish'+(e.where?' from '+e.where:'')+(secs>=2?', held '+secs+' s':'');
+  // When the touch answers what they asked for, they hear that it did.
+  const asked={held:'to be held',pets:'pets',close:'closeness',play:'play'}[e.answered];
+  if(asked)what+=', answering when you asked for '+asked;
   if(!showAgo)return what;
   const ago=now-(e.at||now);
   return what+' ('+agoWords(ago)+(ago<60000?', still fading':'')+')';

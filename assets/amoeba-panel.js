@@ -7,6 +7,7 @@ import {newResident,newConsent,restoreResident,currentTarget,parseStateBlock,app
   exportDialect,importDialect,learn,mapVisual,palette,hueName,parseNewFeelings,defineFeeling,newFeelingInstructions,DIMENSIONS,CHANNELS,SHARE_LEVELS} from './amoeba-state.js';
 import {createAmoeba} from './amoeba-render.js';
 import {classify,touchMood,soundFor,createSustain,soundWord,creatureWord,seaWord,createVoice,strokeShape,paceOf,whereOf,describeTouch} from './amoeba-touch.js';
+import {parseWantTags,wantNote,answersWant,liveWant,WANTS} from './amoeba-want.js';
 import {createVoiceMotor,parseVoiceTags,voiceInstructions,VOICE_SPEC,DEFAULT_TABLE,SEA_TABLE} from './amoeba-voice.js';
 import {parseFeel,applyLayer,disagreement,restoreBody} from './amoeba-body.js';
 import {MOVES,parseMoveTags,moveInstructions,habitMove,nextHabitAt,isTickle,historyEntries,byDay} from './amoeba-moves.js';
@@ -14,7 +15,7 @@ import {MOVES,parseMoveTags,moveInstructions,habitMove,nextHabitAt,isTickle,hist
 // body: optional readings from the companion's world ({read()->{readings,layer,lines}, on(), set(on)}).
 // They move the shape as their own layer and never replace what the companion says.
 // onTouch: called with {kind,at,ms,mood} each time the visitor pokes, pets or squishes the shape.
-export function createAmoebaPanel({node,slot,name,shortName=name,visitor='your person',seedHue=0.1,storage=()=>globalThis.localStorage,body=null,onTouch=null}){
+export function createAmoebaPanel({node,slot,name,shortName=name,visitor='your person',seedHue=0.1,storage=()=>globalThis.localStorage,body=null,onTouch=null,onWant=null}){
   const soundSlot=slot+'.sound',buzzSlot=slot+'.buzz';
   const soundOn=()=>{try{return storage().getItem(soundSlot)!=='off';}catch{return true;}};
   let vault=null,resident=newResident(seedHue),consent=newConsent(),canvas=null,renderer=null,debug=false,note='',saving=Promise.resolve();
@@ -28,7 +29,12 @@ export function createAmoebaPanel({node,slot,name,shortName=name,visitor='your p
   const round=n=>Math.round(n*100)/100;
   // Their body: a log of touches and moves (for the history), a ticklish reflex, and habit moves,
   // which play by themselves only when their person switches that on. Saved with the amoeba.
-  let log=[],ticklish=true,wander=false,habit=[],wanderEvery=6,wanderTimer=null,touching=false;
+  let log=[],ticklish=true,wander=false,habit=[],wanderEvery=6,wanderTimer=null,touching=false,want=null,beckonTimer=null,wantEl=null;
+  function showWant(){
+    if(!wantEl)return;const w=liveWant(want);
+    wantEl.textContent=w?shortName+' '+WANTS[w.kind].say+' '+WANTS[w.kind].emoji+(w.kind==='space'?'':' · answer with a touch'):'';
+    if(wantEl.hidden!==undefined)wantEl.hidden=!w;
+  }
   const keep=e=>{log.push({...e,at:new Date(e.at||Date.now()).toISOString()});if(log.length>300)log=log.slice(-300);};
   function move(name,by='self'){
     if(!MOVES[name])return false;
@@ -60,7 +66,7 @@ export function createAmoebaPanel({node,slot,name,shortName=name,visitor='your p
       const packet=storage().getItem(slot);
       const data=packet?await vault.unseal(packet,slot):null;
       voiceKind='creature';voiceSilent=false;creatureMotor.load(DEFAULT_TABLE);seaMotor.load(SEA_TABLE);
-      log=[];ticklish=true;wander=false;habit=[];wanderEvery=6;
+      log=[];ticklish=true;wander=false;habit=[];wanderEvery=6;want=null;clearInterval(beckonTimer);beckonTimer=null;
       if(data?.core){const parsed=JSON.parse(data.core);resident=restoreResident(parsed.resident,seedHue);consent={...newConsent(),...parsed.consent};
         const bd=parsed.body;
         if(bd&&typeof bd==='object'){
@@ -68,23 +74,25 @@ export function createAmoebaPanel({node,slot,name,shortName=name,visitor='your p
           ticklish=bd.ticklish!==false;wander=bd.wander===true;
           habit=Array.isArray(bd.habit)?bd.habit.filter(n=>MOVES[n]).slice(0,6):[];
           wanderEvery=Math.min(120,Math.max(1,Number(bd.every)||6));
+          want=liveWant(bd.want&&WANTS[bd.want.kind]?{kind:bd.want.kind,at:Number(bd.want.at)||0}:null);
         }
         if(parsed.voice){voiceKind=['chimes','sea'].includes(parsed.voice.kind)?parsed.voice.kind:'creature';voiceSilent=parsed.voice.silent===true;creatureMotor.load(parsed.voice.table);seaMotor.load(parsed.voice.sea);}}
     }catch{note='Saved amoeba state could not be read. Starting fresh; nothing was deleted.';}
     infer(resident);
     refresh();
     scheduleWander();
+    if(want)setWant(want.kind,want.at);
   }
   function save(){
     const v=vault;
     if(!v)return saving;
     saving=saving.then(async()=>{
-      const packet=await v.seal({core:JSON.stringify({resident,consent,voice:{kind:voiceKind,silent:voiceSilent,table:creatureMotor.table,sea:seaMotor.table},body:{log,ticklish,wander,habit,every:wanderEvery}})},slot);
+      const packet=await v.seal({core:JSON.stringify({resident,consent,voice:{kind:voiceKind,silent:voiceSilent,table:creatureMotor.table,sea:seaMotor.table},body:{log,ticklish,wander,habit,every:wanderEvery,want}})},slot);
       if(v===vault)storage().setItem(slot,packet);
     }).catch(()=>{note='Could not save the amoeba on this device. Check browser storage.';});
     return saving;
   }
-  function clear(){clearTimeout(wanderTimer);wanderTimer=null;log=[];vault=null;resident=newResident(seedHue);consent=newConsent();renderer?.stop();renderer=null;canvas=null;debug=false;note='';}
+  function clear(){clearTimeout(wanderTimer);wanderTimer=null;clearInterval(beckonTimer);beckonTimer=null;want=null;log=[];vault=null;resident=newResident(seedHue);consent=newConsent();renderer?.stop();renderer=null;canvas=null;debug=false;note='';}
   function shown(){
     // Private means the visitor sees a resting look, not the resident's state.
     if(consent.share==='private'&&!debug)return {visual:{...mapVisual(newResident(resident.seedHue)).visual},source:'resting look'};
@@ -103,7 +111,8 @@ export function createAmoebaPanel({node,slot,name,shortName=name,visitor='your p
   // Reply text may end with [[mood:n]] and/or [[state:{...}]] in either order.
   // The short [[feel: …]] poke may sit anywhere in the reply; it is lifted out first.
   function split(text,moodParser){
-    const moved=parseMoveTags(text);
+    const wanted=parseWantTags(text);
+    const moved=parseMoveTags(wanted.text);
     const tuned=parseVoiceTags(moved.text);
     const made=parseNewFeelings(tuned.text);
     const feel=parseFeel(made.text);
@@ -115,10 +124,11 @@ export function createAmoebaPanel({node,slot,name,shortName=name,visitor='your p
       if(m.label&&!mood.label){mood=m;rest=m.text.replace(/\s+$/,'');continue;}
       break;
     }
-    return {text:rest,packet,mood,feel:feel.labels,made:made.defs,voice:tuned.cmds,body:{moves:moved.moves,ticklish:moved.ticklish,habit:moved.habit}};
+    return {text:rest,packet,mood,feel:feel.labels,made:made.defs,voice:tuned.cmds,body:{moves:moved.moves,ticklish:moved.ticklish,habit:moved.habit},want:wanted.want,wantClear:wanted.clear};
   }
   function fromReply(text,moodParser,now=Date.now()){
-    const {packet,mood,feel,made,voice,body:moved}=split(text,moodParser);
+    const {packet,mood,feel,made,voice,body:moved,want:asked,wantClear}=split(text,moodParser);
+    if(asked)setWant(asked.kind,now);else if(wantClear)setWant(null);
     // Their body, from their reply: moves to play now, the ticklish reflex, habit moves.
     if(moved){
       let changed=false;
@@ -193,6 +203,16 @@ export function createAmoebaPanel({node,slot,name,shortName=name,visitor='your p
     const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
     a.href=url;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
   }
+  // What they have asked for, if anything: a soft marker in the chat, and the amoeba reaching toward you.
+  function setWant(kind,now=Date.now()){
+    want=kind&&WANTS[kind]?{kind,at:now}:null;clearInterval(beckonTimer);beckonTimer=null;
+    if(want&&kind!=='space'){
+      // They reach toward you now and then for twenty minutes; after that the soft marker waits on its own.
+      const reach=()=>{if(!liveWant(want)||Date.now()-want.at>1200000){clearInterval(beckonTimer);beckonTimer=null;if(!liveWant(want))setWant(null);return;}if(!touching)renderer?.move?.(want.kind==='play'?'bounce':'lean');};
+      reach();beckonTimer=setInterval(reach,11000);beckonTimer?.unref?.();
+    }
+    save();showWant();onWant?.(liveWant(want));
+  }
   // Touch: a tap pokes, a stroke pets, holding still squishes it flat. Each answers in the resident's
   // current mood and is passed on with the next message. Touch itself never changes the mood.
   function wireTouch(c){
@@ -216,7 +236,7 @@ export function createAmoebaPanel({node,slot,name,shortName=name,visitor='your p
       return voiceKind==='sea'?seaWord[mood]:creatureWord[mood];
     };
     // One finger: tap to poke, stroke to pet, rest still to hold, hold then push down to squish.
-    // Two fingers pinching together also squish. Each touch keeps its path, so its shape and pace reach the companion.
+    // Two fingers pinching together also squish. Each touch keeps its path, so its shape and pace reach them.
     const pointers=new Map();
     const roughNow=()=>renderer?.now?.().roughness??0;
     const end=(e,cancelled)=>{
@@ -240,10 +260,12 @@ export function createAmoebaPanel({node,slot,name,shortName=name,visitor='your p
         else taps={count:1,last:clock(),where,heard,timer:null};
         const flush=taps;flush.timer=setTimeout(()=>{if(taps===flush)taps=null;
           const ev={kind:flush.count>=2?'taps':'poke',at:Date.now(),ms:0,mood:touchMood(resident.state),sound:flush.heard,where:flush.where,...(flush.count>=2?{count:flush.count}:{})};
+          if(answersWant(liveWant(want),ev.kind)){ev.answered=want.kind;setWant(null);}
           if(flush.count>=3)move('wiggle','reflex');remember(ev);onTouch?.(ev);},700);flush.timer?.unref?.();
         return;
       }
       const event={kind,at:Date.now(),ms:Math.round(['hold','squish','scritch','spread'].includes(kind)?clock()-(t.since||t.t):ms),mood:touchMood(resident.state),sound:heard,where};
+      if(answersWant(liveWant(want),kind)){event.answered=want.kind;setWant(null);}
       if(kind==='pet'){event.shape=strokeShape(t.pts);event.pace=paceOf(t.pts,c.getBoundingClientRect?.().width||300);if(t.dodged)event.dodged=true;}
       remember(event);
       onTouch?.(event);
@@ -328,6 +350,7 @@ export function createAmoebaPanel({node,slot,name,shortName=name,visitor='your p
     const caption=consent.share==='private'&&!debug?shortName+' is keeping this private right now.':
       [shortName,(consent.share==='label'||consent.share==='full'||debug)&&self?.label?(self.labels?.length>1?self.labels.map(l=>'“'+l+'”').join(' + '):'“'+self.label+'”'):'',(consent.share==='full'||debug)&&self?.report?self.report:''].filter(Boolean).join(' · ');
     node(box,'p',caption).className='amoeba-caption';
+    wantEl=node(box,'p','');wantEl.className='amoeba-want';showWant();
     if(canvas&&renderer)node(box,'small','Tap · stroke · hold · rub in place · pinch or spread').className='amoeba-touch-hint';
     if(!renderer)node(box,'small','Looks '+describeVisual(look.visual)+'.');
     // Everyday states, in the resident's own words, with the current one ringed.
@@ -499,6 +522,6 @@ export function createAmoebaPanel({node,slot,name,shortName=name,visitor='your p
     }
     return box;
   }
-  return {load,save,clear,draw,split,fromReply,move,history:()=>historyEntries({history:resident.history,log}),visitorWrote,replied,failed,systemAddon,checkIn,autoDue,refresh,bodyState,
+  return {load,save,clear,draw,split,fromReply,move,want:()=>liveWant(want),wantNote:()=>wantNote(liveWant(want)),history:()=>historyEntries({history:resident.history,log}),visitorWrote,replied,failed,systemAddon,checkIn,autoDue,refresh,bodyState,
     get resident(){return resident;},get consent(){return consent;},learn:(l,v)=>{learn(resident,{label:l,visual:v});save();}};
 }

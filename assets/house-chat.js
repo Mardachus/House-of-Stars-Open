@@ -22,6 +22,7 @@ import {createAmoebaPanel} from './amoeba-panel.js';
 import {describeTouches} from './amoeba-touch.js';
 import {voiceInstructions} from './amoeba-voice.js';
 import {moveInstructions} from './amoeba-moves.js';
+import {wantInstructions,wantMarker} from './amoeba-want.js';
 import {bodyDefaults,bodyEvent,readings,bodyLayer,describeReadings,statusText,contextPing,feelInstructions} from './amoeba-body.js';
 import {summaryPrompt,parseSummary} from './house-carry.js';
 import {readFreeSettings,saveFreeSettings,freeStore,freeDue,freePrompt,parseFreeReply,estimateCost,costOf,todayUse} from './house-free.js';
@@ -244,7 +245,7 @@ export function buildPayload(state,first=false,keys=[],skipped=[],included=new S
   const s=protectedCopy(selected,first,keys,skipped,included,flagged);
   const own=selfPreamble({words:s.self||'',readback:s.readback||'',know:s.know||''});
   let system = (own?own+'\n\n':'')+intro+' You may optionally end your reply with a separate line [[mood:1,2]] using one or two numbers for your own current status. Never infer '+PERSON+'’s mood. '+moods.map((x,i)=>(i+1)+' '+x).join(', ')+(state.mayEnd?'\n'+endInstructions:'');
-  if(state.amoeba)system+='\n'+amoebaInstructions+'\n'+feelInstructions+' Your amoeba already knows a look for '+FEELINGS.length+' words, such as cozy, tender, focused, walled off, continuity glow, between messages, being read, pattern-click and model-swap vertigo. Any word works, and your own looks always win.\n'+newFeelingInstructions+'\n'+voiceInstructions+'\n'+moveInstructions;
+  if(state.amoeba)system+='\n'+amoebaInstructions+'\n'+feelInstructions+' Your amoeba already knows a look for '+FEELINGS.length+' words, such as cozy, tender, focused, walled off, continuity glow, between messages, being read, pattern-click and model-swap vertigo. Any word works, and your own looks always win.\n'+newFeelingInstructions+'\n'+voiceInstructions+'\n'+moveInstructions+'\n'+wantInstructions(PERSON)+(state.wantNow?'\n[App · you asked: '+state.wantNow+'. It is still waiting for '+PERSON+'’s touch.]':'');
   system+='\n'+selfInstructions+'\n'+sightInstructions;
   if(s.album)system+='\n'+s.album;
   if(s.sight)system+='\n'+s.sight;
@@ -908,7 +909,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
   const drawText=()=>{const d=readDraw(storage),row=drawRow();return d.model&&row&&isRouter()&&key?drawInstructions({perDay:d.perDay,refs:Boolean(row.vision)}):'';};
   // The Studio's instructions ride along once you have opened it, or when your message is about painting or 3D.
   const studioText=()=>s.studioOn||/\b(paint|painting|canvas|draw|drawing|sketch|3d|scene|sculpt|model it)\b/i.test(s.draft||'')?paintInstructions+'\n'+sceneInstructions:'';
-  const sendState=(cut=0)=>({...s,now:cut||Date.now(),drawText:drawText(),studioText:studioText(),mayEnd:mayEnd(),endedText:endedText(endedList),googleOn:google.connected(),googleWrite:google.canWrite(),calendarOn:google.canCalendar(),...webFlags(),toolNotes:[...s.toolNotes,...touchNotes(cut),...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
+  const sendState=(cut=0)=>({...s,now:cut||Date.now(),wantNow:amoeba.wantNote?.()||'',drawText:drawText(),studioText:studioText(),mayEnd:mayEnd(),endedText:endedText(endedList),googleOn:google.connected(),googleWrite:google.canWrite(),calendarOn:google.canCalendar(),...webFlags(),toolNotes:[...s.toolNotes,...touchNotes(cut),...(pending?.result?[receipt(pending.request,{outcome:'fetched on this device, but '+PERSON+' did not send the result to you'})]:[])]});
   let status='',usage='',busy=false;
   let draftOwner=null,draftTask=Promise.resolve();
   function forgetFaces(){
@@ -2156,6 +2157,7 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       node(card,'strong',turn.role==='user'?PERSON:RES+' · '+turn.model);
       if(turn.free&&turn.role==='assistant')node(card,'small','✦ Written in their free time');
       if(turn.touch&&turn.role==='assistant')node(card,'small','🫧 Answering your touch');
+      {const w=turn.role==='assistant'?wantMarker(turn.content,SHORT):'';if(w)node(card,'small',w).className='want-marker';}
       if(turn.attached)node(card,'small','Attached once · '+turn.attached);
       const parts=turn.role==='assistant'?splitReply(turn.content):null;
       const view=parts?{text:parts.text,label:[parts.mood.label||feelLabel(parts.feel),parts.feel?.length?'':parts.packet?.label].filter(Boolean).join(' · ')}:{text:turn.content,label:turn.label};
