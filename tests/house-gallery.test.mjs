@@ -73,3 +73,23 @@ test('drawing: off with no model, one tag a reply, its cost shown, and the image
   assert.match(chat,/if\(today>=d\.perDay\)return refuse\('today’s drawing cap is used'\);/);
   assert.match(chat,/const due=freeDue\(\{settings:\{\.\.\.freeSettings,on:true\},log:freeLog,estimate:est,chain:true\}\);/,'drawings count against their free-time credit cap');
 });
+
+import {folderId,googleClient} from '../assets/house-google.js';
+test('pictures from a Drive folder you choose come in read only, once each',async()=>{
+  assert.equal(folderId('https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOp?usp=sharing'),'1AbCdEfGhIjKlMnOp');
+  assert.equal(folderId('1AbCdEfGhIjKlMnOp'),'1AbCdEfGhIjKlMnOp');assert.equal(folderId('not a folder!'),'');
+  const seen=[];
+  const http=async(url,opt={})=>{seen.push({url:String(url),method:opt.method||'GET'});
+    if(String(url).startsWith('https://oauth2'))return {ok:true,json:async()=>({})};
+    return {ok:true,status:200,json:async()=>({files:[{id:'abcdefghijk1',name:'IMG_0001.jpg',mimeType:'image/jpeg',createdTime:'2026-07-18T10:00:00Z',size:'1000'}],nextPageToken:''}),blob:async()=>new Blob(['x']),text:async()=>''};};
+  const g=googleClient({fetch:http});
+  assert.equal(typeof g.driveFolderImages,'function');
+  const chat=readFileSync(new URL('../assets/house-chat.js',import.meta.url),'utf8');
+  assert.match(chat,/google\.driveFolderImages\(folder,40,folderNext\)/);
+  assert.match(chat,/Drive is only read: nothing there moves or changes\./);
+  const goo=readFileSync(new URL('../assets/house-google.js',import.meta.url),'utf8');
+  assert.match(goo,/in parents and mimeType contains 'image\/' and trashed=false/);
+  const m=new Map();const store={getItem:async k=>m.get(k)??null,setItem:async(k,v)=>{m.set(k,v);},removeItem:async k=>{m.delete(k);}};
+  const items=await albumStore(vault,store).add({dataUrl:pic,label:'a picture from Drive',from:'person',driveId:'abcdefghijk1'});
+  assert.equal(items[0].driveId,'abcdefghijk1','remembered, so the same picture is not brought in twice');
+});

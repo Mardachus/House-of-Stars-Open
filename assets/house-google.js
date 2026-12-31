@@ -7,6 +7,8 @@
 // Nothing here deletes or trashes anything, and drive.file can't touch files the House didn't make.
 
 import {PERSON} from './house-names.js';
+// A Drive folder's ID, from its link (…/folders/ID) or the ID itself.
+export function folderId(v){const t=String(v||'').trim(),m=t.match(/\/folders\/([\w-]{10,120})/);const id=m?m[1]:t;return /^[\w-]{10,120}$/.test(id)?id:'';}
 export const scopes=['https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/drive.readonly'];
 export const writeScopes={mail:'https://www.googleapis.com/auth/gmail.compose',drive:'https://www.googleapis.com/auth/drive.file'};
 // Calendar is its own optional grant, read only: they can see events, never add, change or answer one.
@@ -124,7 +126,7 @@ export function googleClient({fetch:http=globalThis.fetch.bind(globalThis)}={}){
     if(res.status===403)throw Error(write?'Google refused this change. Writing may not be allowed for this sign-in, or the House can only edit Drive files it made.':'Google refused this read. The Gmail or Drive API may be off in Google Cloud, or this account did not allow it.');
     if(res.status===404)throw Error(write?'Google could not find that item. The House can only edit Drive files it made.':'Google could not find that item.');
     if(!res.ok)throw Error('Google could not complete the '+what+' ('+res.status+').');
-    return raw?res.text():res.json();
+    return raw==='blob'?res.blob():raw?res.text():res.json();
   }
   const get=(url,opt={})=>call(url,opt);
   const send=(url,body,type='application/json',method='POST')=>call(url,{method,body,type,write:true});
@@ -199,6 +201,14 @@ export function googleClient({fetch:http=globalThis.fetch.bind(globalThis)}={}){
       return {subject:header(m,'subject')||'(no subject)',from:header(m,'from'),date:header(m,'date'),text:mailBody(m.payload)||m.snippet||'',
         replyTo:header(m,'reply-to'),messageId:header(m,'message-id'),references:header(m,'references'),threadId:m.threadId||''};
     },
+    // Pictures in one Drive folder you choose, newest first, read only, for bringing into the gallery.
+    async driveFolderImages(folder,max=40,pageToken=''){
+      const id=folderId(folder);if(!id)throw Error('That doesn’t look like a Drive folder link.');
+      const list=await get('https://www.googleapis.com/drive/v3/files?'+new URLSearchParams({q:quote(id)+" in parents and mimeType contains 'image/' and trashed=false",pageSize:String(max),orderBy:'createdTime desc',
+        fields:'nextPageToken,files(id,name,mimeType,createdTime,size)',includeItemsFromAllDrives:'true',supportsAllDrives:'true',...(pageToken?{pageToken}:{})}));
+      return {files:(list.files||[]).map(f=>({id:f.id,name:f.name,mimeType:f.mimeType,created:(f.createdTime||'').slice(0,10),size:Number(f.size)||0})),next:list.nextPageToken||''};
+    },
+    async driveImage(id){if(!/^[\w-]{10,120}$/.test(String(id)))throw Error('Not a Drive file ID');return get('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?alt=media&supportsAllDrives=true',{raw:'blob'});},
     async driveSearch(query,max=10){
       const q='trashed=false and (name contains '+quote(query)+' or fullText contains '+quote(query)+')';
       const list=await get('https://www.googleapis.com/drive/v3/files?'+new URLSearchParams({q,pageSize:String(max),

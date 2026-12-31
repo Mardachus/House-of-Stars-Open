@@ -14,7 +14,7 @@ import {readDraw,saveDraw,parseDrawTags,drawEstimate,drawInstructions,drawReques
 import {createLibrary,parseLookup,findLookup,instructionsFor,receipt} from './house-fetch.js';
 import {checkSecrets,protectedCopy,exitPayload} from './house-exit.js';
 import {journalStore,journalPrompt,parseJournal,wakeLoad} from './house-journal.js';
-import {googleClient,authUrl,waitForReturn,validClientId} from './house-google.js';
+import {googleClient,authUrl,waitForReturn,validClientId,folderId} from './house-google.js';
 import {findAction,prepare,mayAuto,perform,actReceipt,actInstructions,readActSettings,saveActSettings,actLabels,actTools} from './house-acts.js';
 import {buildIndex,indexStore} from './house-recall.js';
 import {conversationText} from './house-history.js';
@@ -505,6 +505,32 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
     const p=parsePaintTags(parseSelfTags(text).text).paint,sc=parseSceneTags(text).scene;
     if(p&&(p.ops.length||p.bg||p.clear)){studio.paintIn(p);s.studioOn=true;if(!studio.isOpen)status=SHORT+' painted on your canvas. Open 🖌 Studio to watch them paint.';setTimeout(()=>saveStudio(studio.paint).catch(()=>{}),100);}
     if(sc&&sc.objects.length){studio.sceneIn(sc);s.studioOn=true;if(!studio.isOpen)status=SHORT+' built a little 3D scene. Open 🖌 Studio → 3D to spin it.';saveStudio(studio.paint).catch(()=>{});}
+  }
+  // Pictures from a Drive folder you choose: copied small into the gallery. Drive itself is only read.
+  const folderSlot='house.'+ROOM+'.gallery-folder.v1';
+  let folderNext='',folderFor='';
+  async function bringFolder(folder,max=30){
+    if(!google.connected()){albumNote='Connect Google in House tools first, then bring them in.';return;}
+    if(!albumBook){albumNote='The gallery is not open.';return;}
+    if(folder!==folderFor){folderNext='';folderFor=folder;}
+    try{storage?.setItem(folderSlot,folder);}catch{}
+    const have=new Set(albumItems.map(i=>i.driveId).filter(Boolean));let n=0,seen=0;
+    try{
+      while(n<max){
+        const page=await google.driveFolderImages(folder,40,folderNext);folderNext=page.next;
+        for(const f of page.files){
+          seen++;if(have.has(f.id)||n>=max||f.size>15000000)continue;
+          const blob=await google.driveImage(f.id);
+          const url=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result));r.onerror=()=>no(r.error);r.readAsDataURL(blob);});
+          const plain=String(f.name||'').replace(/\.[a-z0-9]{2,5}$/i,'');
+          const label=/^(img_|dsc|pxl_|screenshot|file_|\d{6,})/i.test(plain)?'a picture from Drive, '+f.created:plain.replace(/[_-]+/g,' ').slice(0,80);
+          albumItems=await albumBook.add({dataUrl:await makeThumb(url),label,keywords:'drive',from:'person',day:f.created||dayKey(),driveId:f.id},albumCap());have.add(f.id);n++;
+          albumNote='Bringing in pictures from Drive… '+n;open({chatFirst:true});
+        }
+        if(!folderNext)break;
+      }
+      refreshAlbum();albumNote=n?'Brought in '+n+(n===1?' picture':' pictures')+' from Drive. Nothing in Drive changed.':(seen?'Every picture in that folder is already in the gallery.':'No pictures found in that folder.');
+    }catch(e){albumNote='Could not bring them in: '+(e.message||'unknown error');}
   }
   // Drawing: one tag per reply, inside the free-time caps and its own daily cap. The drawing goes to the gallery.
   let drawBusy=false,drawNote='';
@@ -1474,6 +1500,12 @@ export function createChat({dailyRpc,libraryReader,snapshots,verify,home,node,se
       const pick=node(add,'input','');pick.type='file';pick.accept='image/*';pick.multiple=true;pick.hidden=true;
       pick.onchange=()=>{const files=[...(pick.files||[])];pick.value='';if(files.length)addPictures(files,{name:nm.value.trim(),keywords:kw.value.trim()}).then(()=>open({chatFirst:true}));};
       node(add,'button','＋ Add pictures',()=>pick.click());
+      if(google.connected()){
+        const fold=field(al,'Bring in pictures from a Drive folder (paste its link)');fold.placeholder='https://drive.google.com/drive/folders/…';
+        try{fold.value=storage?.getItem(folderSlot)||'';}catch{}
+        node(al,'button',folderNext&&folderFor===fold.value.trim()?'Bring in 30 more':'Bring in 30 pictures',()=>{const v=fold.value.trim();if(!folderId(v)){albumNote='Paste the link of a Drive folder first.';return open({chatFirst:true});}albumNote='Looking in Drive…';open({chatFirst:true});bringFolder(v).then(()=>open({chatFirst:true}));});
+        node(al,'small','Copies small versions into the gallery. Drive is only read: nothing there moves or changes.');
+      }else node(al,'small','Connect Google in House tools to bring in pictures from a Drive folder. Drive is only read.');
       const find=field(al,'Find in the gallery');find.value=galleryFilter;find.placeholder='a name or keyword';find.onchange=()=>{galleryFilter=find.value.trim();open({chatFirst:true});};
       const capField=field(al,'Keep at most this many pictures');capField.type='number';capField.min='1';capField.max=String(ALBUM_MAX);capField.value=String(albumCap());
       capField.onchange=()=>{const n=Math.min(ALBUM_MAX,Math.max(1,Math.round(Number(capField.value)||ALBUM_CAP)));try{storage.setItem(albumCapSlot,String(n));}catch{}};

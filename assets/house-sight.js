@@ -149,13 +149,13 @@ export function albumStore(vault,storage=globalThis.localStorage,slot=albumSlot)
   return {
     list:index,
     async picture(id){const p=await storage?.getItem(itemKey(id));const v=p?await vault.unseal(p,itemKey(id)):null;return typeof v?.core==='string'?v.core:'';},
-    async add({dataUrl,label:l='',keywords='',from='chat',day=''},cap=ALBUM_CAP){
+    async add({dataUrl,label:l='',keywords='',from='chat',day='',driveId=''},cap=ALBUM_CAP){
       if(typeof dataUrl!=='string'||!/^data:image\/(jpeg|png|webp);base64,/.test(dataUrl)||dataUrl.length>200000)throw Error('Picture too large for the album');
       const items=await index();
       const id=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
       await storage.setItem(itemKey(id),await vault.seal({core:dataUrl},itemKey(id)));
       items.push({id,at:new Date().toISOString(),day:String(day).slice(0,10),label:label(l)||'a picture',...(label(keywords)?{keywords:label(keywords)}:{}),
-        from:ALBUM_FROM.includes(from)?from:'chat'});
+        from:ALBUM_FROM.includes(from)?from:'chat',...(/^[\w-]{10,120}$/.test(driveId)?{driveId}:{})});
       const keep=Math.min(ALBUM_MAX,Math.max(1,cap|0));
       while(items.length>keep){const old=items.shift();await storage.removeItem?.(itemKey(old.id));}
       await saveIndex(items);
